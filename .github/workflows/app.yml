@@ -50,6 +50,9 @@ jobs:
         run: npm install
 
       - name: Kompilacja
+        env:
+          # klucz CurseForge z sekretów repozytorium; bez niego CurseForge działa tylko z kluczem wpisanym w Ustawieniach
+          ZORZA_CURSEFORGE_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
         run: npx tauri build --bundles ${{ matrix.bundles }}
 
       - name: Testy Rust (Linux)
