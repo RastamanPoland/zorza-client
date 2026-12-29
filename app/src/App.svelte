@@ -3,6 +3,7 @@
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
   import Downloader from "./Downloader.svelte";
+  import Icon from "./lib/Icon.svelte";
   import { pluralMods } from "./lib/text.js";
   import { i18n, t } from "./lib/i18n.svelte.js";
 
@@ -22,7 +23,7 @@
   let busyPid = $state(null); // profil, który się uruchamia
   let runningPid = $state(null); // profil, w którym działa gra
   let log = $state([]);
-  let consoleOpen = $state(false);
+  let view = $state("home"); // "home" | "profiles" | "console"
 
   // logowanie
   let account = $state(null);
@@ -514,118 +515,229 @@
   {#each versions as v}<option value={v}></option>{/each}
 </datalist>
 
-<div class="window">
-  <header class="banner">
-    <div class="aurora a1"></div>
-    <div class="aurora a2"></div>
-    <div class="aurora a3"></div>
-    <div class="logo">ZORZA <span>CLIENT</span></div>
-  </header>
+<div class="app">
+  <div class="sky" aria-hidden="true">
+    <div class="stars"></div>
+    <div class="ribbon r1"></div>
+    <div class="ribbon r2"></div>
+    <div class="ribbon r3"></div>
+    <div class="vignette"></div>
+  </div>
 
-  <nav class="toolbar">
-    <button onclick={openAdd}>＋ {t("Add profile", "Dodaj profil")}</button>
-    <button onclick={() => openDownloader("modpack")}>{t("Modpacks…", "Modpacki…")}</button>
+  <nav class="rail">
+    <div class="brand" title="Zorza Client">Z</div>
+    {#each [["home", "home", t("Home", "Start")], ["profiles", "grid", t("Profiles", "Profile")], ["console", "terminal", t("Console", "Konsola")]] as [id, icon, label]}
+      <button class="nav" class:on={view === id} onclick={() => (view = id)} title={label}>
+        <Icon name={icon} size={22} /><span>{label}</span>
+      </button>
+    {/each}
+    <button class="nav" onclick={() => openDownloader()} title={t("Mods", "Mody")}>
+      <Icon name="box" size={22} /><span>{t("Mods", "Mody")}</span>
+    </button>
+    <button class="nav" onclick={() => openDownloader("modpack")} title={t("Modpacks", "Modpacki")}>
+      <Icon name="stack" size={22} /><span>{t("Modpacks", "Modpacki")}</span>
+    </button>
+    <div class="spacer"></div>
     <div class="menu-wrap">
-      <button onclick={(e) => { e.stopPropagation(); menu = menu === "folders" ? null : "folders"; }}>{t("Folders", "Foldery")} ▾</button>
+      <button class="nav" onclick={(e) => { e.stopPropagation(); menu = menu === "folders" ? null : "folders"; }} title={t("Folders", "Foldery")}>
+        <Icon name="folder" size={22} /><span>{t("Folders", "Foldery")}</span>
+      </button>
       {#if menu === "folders"}
-        <div class="menu left">
+        <div class="menu side-menu">
           <button class="menu-item" onclick={() => openFolder("")}>{t("Launcher folder", "Folder launchera")}</button>
           <button class="menu-item" onclick={() => openFolder(data.selected)}>{t("Profile folder", "Folder profilu")}</button>
           <button class="menu-item" onclick={() => openFolder(data.selected, "mods")}>{t("Mods folder", "Folder mods")}</button>
         </div>
       {/if}
     </div>
-    <button onclick={openSettings}>{t("Settings", "Ustawienia")}</button>
-    <button class:active={consoleOpen} onclick={() => (consoleOpen = !consoleOpen)}>{t("Console", "Konsola")}</button>
-    <div class="spacer"></div>
-    <div class="menu-wrap">
-      <button
-        onclick={(e) => {
-          e.stopPropagation();
-          account || accounts.length ? (menu = menu === "account" ? null : "account") : login("add_account");
-        }}
-        disabled={loggingIn && !loginCode}
-      >
-        {#if loggingIn}{t("Signing in…", "Logowanie…")}{:else if account}● {account.name} ▾{:else}{t("Sign in", "Zaloguj się")}{/if}
-      </button>
-      {#if menu === "account"}
-        <div class="menu" onclick={(e) => e.stopPropagation()} role="presentation">
-          <div class="menu-item muted">{t("Accounts", "Konta")}</div>
-          {#each accounts as a (a.uuid)}
-            <div class="account-row">
-              <button class="menu-item" class:current={a.uuid === account?.uuid} onclick={() => switchAccount(a)}>
-                {a.uuid === account?.uuid ? "●" : "○"} {a.name}
-              </button>
-              <button class="remove" title={t("Remove account", "Usuń konto")} onclick={() => removeAccount(a)}>✕</button>
-            </div>
-          {/each}
-          <div class="sep"></div>
-          <button class="menu-item" onclick={() => login("add_account")}>＋ {t("Add account", "Dodaj konto")}</button>
-          {#if account}
-            <button class="menu-item" onclick={logout}>{t("Sign out", "Wyloguj")} ({account.name})</button>
-          {/if}
-        </div>
-      {/if}
-    </div>
+    <button class="nav" onclick={openSettings} title={t("Settings", "Ustawienia")}>
+      <Icon name="settings" size={22} /><span>{t("Settings", "Ustawienia")}</span>
+    </button>
   </nav>
 
-  <main class="body">
-    <section class="tiles">
-      {#each entries as [pid, p] (pid)}
-        <button
-          class="tile"
-          class:selected={pid === data.selected}
-          onclick={() => select(pid)}
-          ondblclick={() => play(pid)}
-          oncontextmenu={(e) => { e.preventDefault(); select(pid); openEdit(pid); }}
-        >
-          <div class="icon" style:background={color(pid)}>{(p.name[0] || "?").toUpperCase()}</div>
-          <div class="name">{p.name}</div>
-          <div class="sub" class:live={pid === busyPid || pid === runningPid}>
-            {#if pid === runningPid}▶ {t("playing", "w grze")}{:else if pid === busyPid}{t("starting…", "uruchamianie…")}{:else}{versionLabel(p)}{/if}
-          </div>
-        </button>
-      {/each}
-    </section>
-
-    {#if selected}
-      <aside class="side">
-        <div class="big-icon" style:background={color(data.selected)}>{(selected.name[0] || "?").toUpperCase()}</div>
-        <div class="side-name">{selected.name}</div>
-        <div class="muted">Minecraft {versionLabel(selected)}</div>
-        <div class="muted">{selected.loader === "vanilla" ? t("no mods", "bez modów") : pluralMods(modCount)}</div>
-        <button class="primary wide" onclick={() => play()} disabled={busy}>
-          {#if busyPid}{t("Starting…", "Uruchamianie…")}{:else if runningPid}▶ {t("Playing", "W grze")}{:else}▶ {t("Play", "Graj")}{/if}
-        </button>
-        <button class="danger full" onclick={stop} disabled={runningPid !== data.selected}>■ {t("Stop", "Zatrzymaj")}</button>
-        <div class="gap"></div>
-        <button class="full" onclick={() => openEdit()}>{t("Edit profile…", "Edytuj profil…")}</button>
-        <button class="full" onclick={() => openDownloader()}>{t("Get mods and packs…", "Pobierz mody i paczki…")}</button>
-        <button class="full" onclick={() => openFolder(data.selected)}>{t("Profile folder", "Folder profilu")}</button>
-        <button class="full" onclick={copyProfile}>{t("Copy profile", "Kopiuj profil")}</button>
-        <button
-          class="danger full"
-          onclick={deleteProfile}
-          disabled={data.selected === "default" || busyPid === data.selected || runningPid === data.selected}
-        >{t("Remove profile", "Usuń profil")}</button>
-      </aside>
-    {/if}
-  </main>
-
-  {#if consoleOpen}
-    <section class="console">
-      <div class="console-bar">
-        <button onclick={() => navigator.clipboard?.writeText(log.join("\n"))}>{t("Copy all", "Kopiuj wszystko")}</button>
-        <button onclick={() => (log = [])}>{t("Clear", "Wyczyść")}</button>
+  <div class="main">
+    <header class="top">
+      <div class="crumb">
+        {view === "home" ? t("Home", "Start") : view === "profiles" ? t("Profiles", "Profile") : t("Console", "Konsola")}
       </div>
-      <pre>{log.slice(-600).join("\n")}</pre>
-    </section>
-  {/if}
+      <div class="spacer"></div>
+      <div class="menu-wrap">
+        <button
+          class="account"
+          onclick={(e) => {
+            e.stopPropagation();
+            account || accounts.length ? (menu = menu === "account" ? null : "account") : login("add_account");
+          }}
+          disabled={loggingIn && !loginCode}
+        >
+          {#if account}
+            <img class="avatar" src={`https://crafatar.com/avatars/${account.uuid}?size=48&overlay`} alt=""
+              onerror={(e) => (e.currentTarget.style.visibility = "hidden")} />
+          {:else}
+            <span class="avatar empty"><Icon name="user" size={16} /></span>
+          {/if}
+          <span class="acc-name">
+            {#if loggingIn}{t("Signing in…", "Logowanie…")}{:else if account}{account.name}{:else}{t("Sign in", "Zaloguj się")}{/if}
+          </span>
+          {#if account || accounts.length}<Icon name="chevron" size={16} />{/if}
+        </button>
+        {#if menu === "account"}
+          <div class="menu" onclick={(e) => e.stopPropagation()} role="presentation">
+            <div class="menu-item muted">{t("Accounts", "Konta")}</div>
+            {#each accounts as a (a.uuid)}
+              <div class="account-row">
+                <button class="menu-item" class:current={a.uuid === account?.uuid} onclick={() => switchAccount(a)}>
+                  <img class="mini-avatar" src={`https://crafatar.com/avatars/${a.uuid}?size=32&overlay`} alt=""
+                    onerror={(e) => (e.currentTarget.style.visibility = "hidden")} />
+                  {a.name}
+                </button>
+                <button class="remove" title={t("Remove account", "Usuń konto")} onclick={() => removeAccount(a)}>✕</button>
+              </div>
+            {/each}
+            <div class="sep"></div>
+            <button class="menu-item" onclick={() => login("add_account")}>＋ {t("Add account", "Dodaj konto")}</button>
+            {#if account}
+              <button class="menu-item" onclick={logout}>{t("Sign out", "Wyloguj")} ({account.name})</button>
+            {/if}
+          </div>
+        {/if}
+      </div>
+    </header>
 
-  <footer class="status">
-    <span class="status-text" class:err={status.error}>{status.text}</span>
-    <div class="bar"><div class="fill" style:width="{Math.round(progress * 100)}%"></div></div>
-  </footer>
+    {#if view === "home"}
+      <section class="home">
+        <div class="hero">
+          <div class="eyebrow">MINECRAFT · JAVA EDITION</div>
+          <h1 class="title">ZORZA</h1>
+          <p class="tag">{t("Your Minecraft under the northern lights.", "Twój Minecraft pod zorzą polarną.")}</p>
+
+          {#if selected}
+            <div class="launch-area">
+              <button class="launch" onclick={() => (runningPid === data.selected ? stop() : play())}
+                disabled={busyPid !== null || (runningPid !== null && runningPid !== data.selected)}>
+                <span class="launch-fill" style:width="{busyPid ? Math.round(progress * 100) : 0}%"></span>
+                <span class="launch-label">
+                  {#if busyPid}{t("LAUNCHING", "URUCHAMIANIE")} {Math.round(progress * 100)}%
+                  {:else if runningPid === data.selected}<Icon name="stop" size={18} /> {t("STOP", "ZATRZYMAJ")}
+                  {:else}<Icon name="play" size={20} /> {t("PLAY", "GRAJ")}{/if}
+                </span>
+              </button>
+              <div class="menu-wrap">
+                <button class="picker" onclick={(e) => { e.stopPropagation(); menu = menu === "picker" ? null : "picker"; }}>
+                  <span class="dot" style:background={color(data.selected)}>{(selected.name[0] || "?").toUpperCase()}</span>
+                  <span class="picker-text">
+                    <b>{selected.name}</b>
+                    <small>Minecraft {versionLabel(selected)}</small>
+                  </span>
+                  <Icon name="chevron" size={16} />
+                </button>
+                {#if menu === "picker"}
+                  <div class="menu picker-menu">
+                    {#each entries as [pid, p] (pid)}
+                      <button class="menu-item" class:current={pid === data.selected} onclick={() => { select(pid); menu = null; }}>
+                        <span class="dot small" style:background={color(pid)}>{(p.name[0] || "?").toUpperCase()}</span>
+                        {p.name} <span class="muted">· {versionLabel(p)}</span>
+                      </button>
+                    {/each}
+                    <div class="sep"></div>
+                    <button class="menu-item" onclick={() => { menu = null; openAdd(); }}>＋ {t("Add profile", "Dodaj profil")}</button>
+                  </div>
+                {/if}
+              </div>
+            </div>
+          {/if}
+          <p class="hero-status" class:err={status.error}>{status.text}</p>
+        </div>
+
+        <div class="quick">
+          <button class="card" onclick={() => openDownloader()}>
+            <Icon name="box" size={26} />
+            <b>{t("Mods", "Mody")}</b>
+            <small>{selected?.loader === "vanilla" ? t("no mod loader", "brak loadera") : pluralMods(modCount)}</small>
+          </button>
+          <button class="card" onclick={() => openDownloader("modpack")}>
+            <Icon name="stack" size={26} />
+            <b>{t("Modpacks", "Modpacki")}</b>
+            <small>Modrinth · CurseForge</small>
+          </button>
+          <button class="card" onclick={() => openEdit()}>
+            <Icon name="edit" size={26} />
+            <b>{t("Edit profile", "Edytuj profil")}</b>
+            <small>{t("version, loader, RAM", "wersja, loader, RAM")}</small>
+          </button>
+          <button class="card" onclick={() => openFolder(data.selected)}>
+            <Icon name="folder" size={26} />
+            <b>{t("Game folder", "Folder gry")}</b>
+            <small>{t("worlds, screenshots", "światy, zrzuty ekranu")}</small>
+          </button>
+        </div>
+      </section>
+    {:else if view === "profiles"}
+      <section class="profiles">
+        <div class="grid">
+          {#each entries as [pid, p] (pid)}
+            <button
+              class="pcard"
+              class:selected={pid === data.selected}
+              onclick={() => select(pid)}
+              ondblclick={() => play(pid)}
+              oncontextmenu={(e) => { e.preventDefault(); select(pid); openEdit(pid); }}
+            >
+              <div class="pbanner" style:--c={color(pid)}>
+                <span class="picon" style:background={color(pid)}>{(p.name[0] || "?").toUpperCase()}</span>
+              </div>
+              <div class="pname">{p.name}</div>
+              <div class="psub" class:live={pid === busyPid || pid === runningPid}>
+                {#if pid === runningPid}▶ {t("playing", "w grze")}{:else if pid === busyPid}{t("starting…", "uruchamianie…")}{:else}{versionLabel(p)}{/if}
+              </div>
+            </button>
+          {/each}
+          <button class="pcard add" onclick={openAdd}>
+            <Icon name="plus" size={30} />
+            <div class="pname">{t("Add profile", "Dodaj profil")}</div>
+          </button>
+        </div>
+
+        {#if selected}
+          <aside class="side">
+            <div class="big-icon" style:background={color(data.selected)}>{(selected.name[0] || "?").toUpperCase()}</div>
+            <div class="side-name">{selected.name}</div>
+            <div class="muted">Minecraft {versionLabel(selected)}</div>
+            <div class="muted">{selected.loader === "vanilla" ? t("no mods", "bez modów") : pluralMods(modCount)}</div>
+            <button class="primary wide" onclick={() => play()} disabled={busy}>
+              {#if busyPid}{t("Starting…", "Uruchamianie…")}{:else if runningPid}{t("Playing", "W grze")}{:else}{t("Play", "Graj")}{/if}
+            </button>
+            <button class="danger full" onclick={stop} disabled={runningPid !== data.selected}>{t("Stop", "Zatrzymaj")}</button>
+            <div class="gap"></div>
+            <button class="full" onclick={() => openEdit()}><Icon name="edit" size={16} /> {t("Edit profile…", "Edytuj profil…")}</button>
+            <button class="full" onclick={() => openDownloader()}><Icon name="box" size={16} /> {t("Get mods and packs…", "Pobierz mody i paczki…")}</button>
+            <button class="full" onclick={() => openFolder(data.selected)}><Icon name="folder" size={16} /> {t("Profile folder", "Folder profilu")}</button>
+            <button class="full" onclick={copyProfile}><Icon name="copy" size={16} /> {t("Copy profile", "Kopiuj profil")}</button>
+            <button
+              class="danger full"
+              onclick={deleteProfile}
+              disabled={data.selected === "default" || busyPid === data.selected || runningPid === data.selected}
+            ><Icon name="trash" size={16} /> {t("Remove profile", "Usuń profil")}</button>
+          </aside>
+        {/if}
+      </section>
+    {:else}
+      <section class="console">
+        <div class="console-bar">
+          <button onclick={() => navigator.clipboard?.writeText(log.join("\n"))}>{t("Copy all", "Kopiuj wszystko")}</button>
+          <button onclick={() => (log = [])}>{t("Clear", "Wyczyść")}</button>
+        </div>
+        <pre>{log.slice(-800).join("\n")}</pre>
+      </section>
+    {/if}
+
+    {#if view !== "home"}
+      <footer class="status">
+        <span class="status-text" class:err={status.error}>{status.text}</span>
+        <div class="bar"><div class="fill" style:width="{Math.round(progress * 100)}%"></div></div>
+      </footer>
+    {/if}
+  </div>
 </div>
 
 {#if loginCode}
@@ -802,94 +914,167 @@
 {/if}
 
 <style>
-  .window { display: flex; flex-direction: column; height: 100%; }
-  .banner { position: relative; height: 64px; overflow: hidden; flex: none; background: linear-gradient(180deg, #04060f, var(--bg)); }
-  .aurora {
-    position: absolute; left: -10%; width: 120%; height: 36px; border-radius: 50%;
-    filter: blur(14px); opacity: 0.75; animation: drift 14s ease-in-out infinite alternate;
+  /* ---------- tło: zorza polarna ---------- */
+  .app { position: relative; display: flex; height: 100%; overflow: hidden; }
+  .sky { position: absolute; inset: 0; z-index: 0; pointer-events: none;
+    background: radial-gradient(120% 80% at 70% -10%, #13234a 0%, #0a0f24 45%, var(--bg) 80%); }
+  .stars { position: absolute; inset: 0; opacity: 0.55;
+    background-image:
+      radial-gradient(1px 1px at 12% 18%, #fff 50%, transparent 51%), radial-gradient(1px 1px at 28% 8%, #cfe 50%, transparent 51%),
+      radial-gradient(1.5px 1.5px at 44% 26%, #fff 50%, transparent 51%), radial-gradient(1px 1px at 61% 12%, #def 50%, transparent 51%),
+      radial-gradient(1px 1px at 77% 30%, #fff 50%, transparent 51%), radial-gradient(1.5px 1.5px at 88% 9%, #fff 50%, transparent 51%),
+      radial-gradient(1px 1px at 35% 40%, #bdf 50%, transparent 51%), radial-gradient(1px 1px at 93% 44%, #fff 50%, transparent 51%),
+      radial-gradient(1px 1px at 6% 47%, #fff 50%, transparent 51%), radial-gradient(1px 1px at 53% 5%, #fff 50%, transparent 51%);
+    animation: twinkle 6s ease-in-out infinite alternate; }
+  @keyframes twinkle { from { opacity: 0.35; } to { opacity: 0.7; } }
+  .ribbon { position: absolute; left: -20%; width: 140%; border-radius: 50%; filter: blur(46px); mix-blend-mode: screen;
+    animation: sway 18s ease-in-out infinite alternate; }
+  .r1 { top: 8%; height: 160px; opacity: 0.55; background: linear-gradient(90deg, transparent 5%, #3ddc97 30%, #2bc4c9 55%, transparent 85%); }
+  .r2 { top: 20%; height: 120px; opacity: 0.35; animation-duration: 24s; animation-direction: alternate-reverse;
+    background: linear-gradient(90deg, transparent 15%, #2bc4c9 40%, #3ddc97 60%, transparent 90%); }
+  .r3 { top: 2%; height: 140px; opacity: 0.32; animation-duration: 30s;
+    background: linear-gradient(90deg, transparent 0%, #8b5cf6 35%, transparent 60%, #8b5cf6 85%, transparent 100%); }
+  @keyframes sway {
+    from { transform: translateX(-6%) skewY(-4deg) scaleY(0.9); }
+    to { transform: translateX(6%) skewY(4deg) scaleY(1.15); }
   }
-  .a1 { top: 30px; background: linear-gradient(90deg, transparent, #3ddc97, #2bc4c9, transparent); }
-  .a2 { top: 18px; background: linear-gradient(90deg, #2bc4c9, transparent, #3ddc97, transparent); animation-duration: 18s; opacity: 0.5; }
-  .a3 { top: 6px; background: linear-gradient(90deg, transparent, #8b5cf6, transparent, #8b5cf6); animation-duration: 22s; opacity: 0.45; }
-  @keyframes drift { from { transform: translateX(-4%) skewX(-8deg); } to { transform: translateX(4%) skewX(8deg); } }
-  .logo { position: relative; padding: 14px 24px; font-size: 28px; font-weight: 800; letter-spacing: 1px; text-shadow: 0 0 18px rgba(61, 220, 151, 0.45); }
-  .logo span { font-size: 12px; font-weight: 400; color: #b8f5da; letter-spacing: 2px; }
+  .vignette { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 35%, rgba(6, 7, 13, 0.85) 85%); }
 
-  .toolbar { display: flex; gap: 6px; padding: 7px 10px; background: var(--panel); flex: none; }
-  .toolbar .active { background: var(--select); }
+  /* ---------- pasek boczny ---------- */
+  .rail { position: relative; z-index: 2; width: 84px; flex: none; display: flex; flex-direction: column; align-items: center;
+    gap: 4px; padding: 14px 8px; background: rgba(8, 10, 20, 0.72); backdrop-filter: blur(18px); border-right: 1px solid var(--line); }
+  .brand { width: 46px; height: 46px; margin-bottom: 12px; border-radius: 14px; display: grid; place-items: center;
+    font-weight: 900; font-size: 24px; color: #04140e; background: var(--accent); box-shadow: 0 6px 24px rgba(61, 220, 151, 0.35); }
+  .nav { width: 68px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 9px 0 7px;
+    background: none; border: 1px solid transparent; color: var(--muted); border-radius: 12px; font-size: 11px; }
+  .nav:hover { color: var(--text); background: rgba(255, 255, 255, 0.05); border-color: transparent; }
+  .nav.on { color: var(--text); background: rgba(61, 220, 151, 0.12); border-color: rgba(61, 220, 151, 0.28); }
+  .nav.on :global(svg) { color: var(--green); }
   .spacer { flex: 1; }
+
+  /* ---------- część główna ---------- */
+  .main { position: relative; z-index: 1; flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .top { display: flex; align-items: center; padding: 14px 22px; gap: 10px; }
+  .crumb { font-size: 13px; letter-spacing: 2px; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  .account { display: flex; align-items: center; gap: 10px; padding: 6px 12px 6px 6px; border-radius: 999px;
+    background: var(--glass); backdrop-filter: blur(14px); }
+  .avatar { width: 30px; height: 30px; border-radius: 8px; image-rendering: pixelated; }
+  .avatar.empty { display: grid; place-items: center; background: var(--panel2); color: var(--muted); }
+  .acc-name { font-weight: 600; }
+  .mini-avatar { width: 20px; height: 20px; border-radius: 5px; vertical-align: -5px; margin-right: 6px; image-rendering: pixelated; }
+
   .menu-wrap { position: relative; }
-  .menu {
-    position: absolute; right: 0; top: calc(100% + 4px); min-width: 200px; z-index: 10;
-    background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  }
-  .menu.left { left: 0; right: auto; }
+  .menu { position: absolute; right: 0; top: calc(100% + 6px); min-width: 230px; z-index: 30; padding: 6px;
+    background: rgba(14, 17, 32, 0.96); backdrop-filter: blur(18px); border: 1px solid var(--line); border-radius: 12px;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55); }
+  .side-menu { left: calc(100% + 10px); right: auto; top: auto; bottom: 0; }
+  .menu-item { display: block; width: 100%; text-align: left; padding: 8px 10px; background: none; border: 0; border-radius: 8px; }
+  .menu-item:hover { background: rgba(255, 255, 255, 0.06); }
+  .menu-item.current { color: var(--green); font-weight: 600; }
   .account-row { display: flex; align-items: center; }
   .account-row .menu-item { flex: 1; }
-  .menu-item.current { color: var(--green); font-weight: 600; }
-  .remove { background: none; color: var(--muted); padding: 6px 9px; }
-  .remove:hover { color: var(--red); background: var(--panel2); }
-  .sep { height: 1px; background: var(--line); margin: 4px 2px; }
-  .menu-item { display: block; width: 100%; text-align: left; padding: 8px 10px; background: none; border-radius: 6px; }
+  .remove { background: none; border: 0; color: var(--muted); padding: 6px 9px; }
+  .remove:hover { color: var(--red); background: rgba(255, 122, 144, 0.1); }
+  .sep { height: 1px; background: var(--line); margin: 5px 2px; }
 
-  .body { flex: 1; display: flex; min-height: 0; }
-  .tiles { flex: 1; padding: 16px; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 8px; overflow: auto; }
-  .tile { width: 128px; padding: 12px 6px; border-radius: 12px; text-align: center; background: none; }
-  .tile:hover { background: var(--panel2); }
-  .tile.selected { background: var(--select); }
-  .icon, .big-icon { margin: 0 auto; display: grid; place-items: center; font-weight: 800; color: var(--bg); }
-  .icon { width: 64px; height: 64px; font-size: 30px; border-radius: 16px; }
-  .big-icon { width: 76px; height: 76px; font-size: 36px; margin-top: 22px; border-radius: 18px; }
-  .name { margin-top: 10px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sub, .muted { color: var(--muted); font-size: 12px; }
-  .sub.live { color: var(--green); }
+  /* ---------- ekran startowy ---------- */
+  .home { flex: 1; display: flex; flex-direction: column; justify-content: space-between; padding: 0 44px 34px; min-height: 0; overflow: auto; }
+  .hero { margin-top: 6vh; }
+  .eyebrow { font-size: 12px; letter-spacing: 4px; color: #9fe8cf; font-weight: 600; }
+  .title { margin: 6px 0 0; font-size: clamp(56px, 9vw, 104px); font-weight: 900; letter-spacing: 6px; line-height: 1;
+    background: linear-gradient(180deg, #ffffff 30%, #bdf6e2 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
+    filter: drop-shadow(0 6px 30px rgba(61, 220, 151, 0.35)); }
+  .tag { margin: 12px 0 30px; color: #b5bddf; font-size: 15px; }
+  .launch-area { display: flex; align-items: stretch; gap: 12px; flex-wrap: wrap; }
+  .launch { position: relative; overflow: hidden; min-width: 260px; height: 64px; padding: 0 34px; border: 0; border-radius: 16px;
+    background: var(--accent); color: #04140e; font-size: 20px; font-weight: 900; letter-spacing: 3px;
+    box-shadow: 0 12px 40px rgba(43, 196, 201, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.4); }
+  .launch:hover:not(:disabled) { filter: brightness(1.08); box-shadow: 0 14px 48px rgba(61, 220, 151, 0.5); background: var(--accent); }
+  .launch:disabled { opacity: 0.85; color: #04140e; }
+  .launch-fill { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(255, 255, 255, 0.35); transition: width 0.3s; }
+  .launch-label { position: relative; display: inline-flex; align-items: center; gap: 10px; }
+  .picker { height: 64px; display: flex; align-items: center; gap: 12px; padding: 0 16px 0 12px; border-radius: 16px;
+    background: var(--glass); backdrop-filter: blur(16px); min-width: 250px; text-align: left; }
+  .picker-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+  .picker-text b, .picker-text small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .picker-text small { color: var(--muted); }
+  .picker-menu { left: 0; right: auto; top: auto; bottom: calc(100% + 6px); max-height: 50vh; overflow: auto; }
+  .dot { width: 38px; height: 38px; flex: none; border-radius: 11px; display: grid; place-items: center; font-weight: 900; color: var(--bg); }
+  .dot.small { width: 22px; height: 22px; border-radius: 6px; font-size: 12px; display: inline-grid; vertical-align: -6px; margin-right: 8px; }
+  .hero-status { margin: 16px 0 0; color: var(--muted); font-size: 13px; min-height: 18px; user-select: text; }
+  .hero-status.err { color: var(--red); }
 
-  .side { width: 250px; background: var(--panel); display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 0 18px; flex: none; overflow: auto; }
-  .side-name { font-size: 17px; font-weight: 700; margin-top: 6px; text-align: center; }
-  .wide { width: 100%; margin-top: 12px; padding: 10px; }
+  .quick { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; margin-top: 30px; }
+  .card { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 18px; border-radius: 16px; text-align: left;
+    background: var(--glass); backdrop-filter: blur(16px); }
+  .card :global(svg) { color: var(--green); margin-bottom: 4px; }
+  .card:hover { transform: translateY(-2px); background: var(--glass-hi); }
+  .card small { color: var(--muted); }
+
+  /* ---------- profile ---------- */
+  .profiles { flex: 1; display: flex; min-height: 0; }
+  .grid { flex: 1; padding: 6px 22px 22px; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    align-content: start; gap: 14px; overflow: auto; }
+  .pcard { padding: 0 0 14px; border-radius: 16px; overflow: hidden; text-align: center; background: var(--glass); backdrop-filter: blur(16px); }
+  .pcard:hover { transform: translateY(-2px); }
+  .pcard.selected { border-color: rgba(61, 220, 151, 0.6); box-shadow: 0 0 0 1px rgba(61, 220, 151, 0.4), 0 10px 30px rgba(61, 220, 151, 0.15); }
+  .pbanner { height: 70px; position: relative; background: linear-gradient(135deg, var(--c), transparent 120%); opacity: 0.9; }
+  .picon { position: absolute; left: 50%; bottom: -26px; transform: translateX(-50%); width: 56px; height: 56px; border-radius: 15px;
+    display: grid; place-items: center; font-size: 26px; font-weight: 900; color: var(--bg); border: 3px solid #0d1020; }
+  .pname { margin-top: 34px; padding: 0 10px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .psub { color: var(--muted); font-size: 12px; margin-top: 3px; padding: 0 8px; }
+  .psub.live { color: var(--green); }
+  .pcard.add { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; min-height: 150px;
+    color: var(--muted); border-style: dashed; background: rgba(16, 20, 38, 0.3); }
+  .pcard.add .pname { margin-top: 8px; }
+  .side { width: 270px; flex: none; margin: 6px 22px 22px 0; padding: 0 18px 18px; border-radius: 18px; overflow: auto;
+    display: flex; flex-direction: column; align-items: center; gap: 7px; background: var(--glass); backdrop-filter: blur(16px);
+    border: 1px solid var(--line); }
+  .big-icon { width: 80px; height: 80px; margin-top: 22px; border-radius: 22px; display: grid; place-items: center;
+    font-size: 38px; font-weight: 900; color: var(--bg); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); }
+  .side-name { font-size: 18px; font-weight: 800; margin-top: 6px; text-align: center; }
+  .side .full { display: flex; align-items: center; gap: 8px; }
+  .wide { width: 100%; margin-top: 12px; padding: 12px; font-size: 15px; letter-spacing: 1px; }
   .full { width: 100%; }
-  .gap { height: 8px; }
+  .gap { height: 6px; }
+  .muted { color: var(--muted); font-size: 12px; }
 
-  .console { height: 220px; flex: none; display: flex; flex-direction: column; background: #080a14; border-top: 1px solid var(--line); }
-  .console-bar { display: flex; gap: 6px; padding: 6px 10px; }
-  .console pre {
-    flex: 1; margin: 0; padding: 4px 12px 8px; overflow: auto; color: #aab2d5; user-select: text;
-    font: 12px/1.45 Consolas, "Cascadia Mono", monospace;
-  }
-
-  .status { background: var(--panel); color: var(--muted); font-size: 12px; padding: 6px 12px; flex: none; display: flex; align-items: center; gap: 12px; }
+  /* ---------- konsola i pasek stanu ---------- */
+  .console { flex: 1; display: flex; flex-direction: column; margin: 6px 22px 0; min-height: 0; border-radius: 16px; overflow: hidden;
+    background: rgba(5, 7, 14, 0.85); border: 1px solid var(--line); }
+  .console-bar { display: flex; gap: 6px; padding: 10px; border-bottom: 1px solid var(--line); }
+  .console pre { flex: 1; margin: 0; padding: 10px 14px; overflow: auto; color: #aab2d5; user-select: text;
+    font: 12px/1.5 "Cascadia Mono", Consolas, monospace; }
+  .status { display: flex; align-items: center; gap: 12px; padding: 10px 22px 14px; color: var(--muted); font-size: 12px; }
   .status-text { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: text; }
   .status-text.err { color: var(--red); }
-  .bar { width: 220px; height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
-  .fill { height: 100%; background: var(--green); transition: width 0.2s; }
+  .bar { width: 220px; height: 6px; background: rgba(255, 255, 255, 0.08); border-radius: 3px; overflow: hidden; }
+  .fill { height: 100%; background: var(--accent); transition: width 0.2s; }
 
-  .overlay { position: fixed; inset: 0; background: rgba(4, 6, 16, 0.7); display: grid; place-items: center; z-index: 20; }
-  .dialog {
-    width: 480px; max-height: 90vh; overflow: auto; background: var(--bg); border: 1px solid var(--line);
-    border-radius: 12px; padding: 22px 24px; box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
-  }
-  .dialog.center { text-align: center; width: 440px; }
-  .dialog h2 { margin: 0 0 12px; font-size: 19px; }
-  label { display: block; color: var(--muted); font-size: 13px; margin: 10px 0 0; }
-  input, select {
-    display: block; width: 100%; margin-top: 4px; padding: 7px 9px; font: inherit; color: var(--text);
-    background: var(--panel); border: 1px solid var(--line); border-radius: 6px; outline: none; user-select: text;
-  }
-  input:focus, select:focus { border-color: var(--green); }
+  /* ---------- okna dialogowe ---------- */
+  .overlay { position: fixed; inset: 0; background: rgba(3, 4, 10, 0.66); backdrop-filter: blur(6px); display: grid; place-items: center; z-index: 40; }
+  .dialog { width: 560px; max-height: 90vh; overflow: auto; padding: 24px 26px; border-radius: 18px;
+    background: rgba(12, 15, 28, 0.97); border: 1px solid var(--line); box-shadow: 0 24px 70px rgba(0, 0, 0, 0.65); }
+  .dialog.center { text-align: center; width: 460px; }
+  .dialog h2 { margin: 0 0 14px; font-size: 20px; font-weight: 800; }
+  label { display: block; color: var(--muted); font-size: 13px; margin: 12px 0 0; }
+  input, select { display: block; width: 100%; margin-top: 5px; padding: 9px 11px; font: inherit; color: var(--text);
+    background: rgba(5, 7, 14, 0.7); border: 1px solid var(--line); border-radius: 10px; outline: none; user-select: text; }
+  input:focus, select:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(61, 220, 151, 0.15); }
   input:disabled { color: var(--muted); }
   .error { color: var(--red); font-size: 13px; margin: 12px 0 0; }
-  .code { font-family: Consolas, "Cascadia Mono", monospace; font-size: 38px; font-weight: 700; color: var(--green); letter-spacing: 3px; margin: 14px 0; user-select: text; }
+  .code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 40px; font-weight: 800; letter-spacing: 4px; margin: 16px 0;
+    user-select: text; background: var(--accent); -webkit-background-clip: text; background-clip: text; color: transparent; }
   .small { font-size: 12px; }
-  .row { display: flex; gap: 8px; justify-content: center; margin-top: 18px; }
+  .row { display: flex; gap: 8px; justify-content: center; margin-top: 20px; }
   .row.end { justify-content: flex-end; }
-  .dialog { width: 560px; }
-  .dialog .tabs { display: flex; gap: 4px; margin-bottom: 6px; }
-  .dialog .tabs .on { background: var(--select); }
-  .list-bar { display: flex; gap: 6px; margin: 10px 0; }
-  .list { max-height: 340px; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
-  .item { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 6px; background: var(--panel); }
-  .item input[type="checkbox"] { width: auto; margin: 0; }
+  .dialog .tabs { display: flex; gap: 4px; margin-bottom: 8px; }
+  .dialog .tabs .on { background: rgba(61, 220, 151, 0.14); border-color: rgba(61, 220, 151, 0.35); }
+  .list-bar { display: flex; gap: 6px; margin: 12px 0; }
+  .list { max-height: 340px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
+  .item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; background: rgba(5, 7, 14, 0.6);
+    border: 1px solid var(--line); }
+  .item input[type="checkbox"] { width: auto; margin: 0; accent-color: var(--green); }
   .item-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .item-title.off { color: var(--muted); text-decoration: line-through; }
   .small-btn { padding: 4px 10px; font-size: 12px; }
