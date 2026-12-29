@@ -79,11 +79,42 @@ async fn latest_minecraft() -> Result<String, String> {
 /// Logowanie. Gdy potrzebny jest kod, okno dostaje zdarzenie "login-code".
 #[tauri::command]
 async fn login(app: AppHandle, state: State<'_, AuthState>) -> Result<PublicAccount, String> {
+    run_login(app, &state, auth::Target::Active).await
+}
+
+/// Dodaje kolejne konto: zawsze pokazuje kod logowania.
+#[tauri::command]
+async fn add_account(app: AppHandle, state: State<'_, AuthState>) -> Result<PublicAccount, String> {
+    run_login(app, &state, auth::Target::New).await
+}
+
+/// Przelacza na zapisane konto (bez kodu, chyba ze jego sesja wygasla).
+#[tauri::command]
+async fn switch_account(app: AppHandle, uuid: String, state: State<'_, AuthState>) -> Result<PublicAccount, String> {
+    run_login(app, &state, auth::Target::Uuid(uuid)).await
+}
+
+#[tauri::command]
+fn list_accounts() -> Vec<auth::AccountEntry> {
+    auth::list_accounts()
+}
+
+/// Usuwa zapisane konto. Gdy bylo aktywne, launcher zostaje wylogowany.
+#[tauri::command]
+fn remove_account(uuid: String, state: State<'_, AuthState>) {
+    auth::remove_account(&uuid);
+    let mut current = state.account.lock().unwrap();
+    if current.as_ref().is_some_and(|a| a.uuid == uuid) {
+        *current = None;
+    }
+}
+
+async fn run_login(app: AppHandle, state: &AuthState, target: auth::Target) -> Result<PublicAccount, String> {
     let cancel = Arc::new(AtomicBool::new(false));
     if let Some(old) = state.cancel.lock().unwrap().replace(cancel.clone()) {
         old.store(true, Ordering::Relaxed); // tylko jedno logowanie naraz
     }
-    let result = auth::login(&app, &cancel).await;
+    let result = auth::login(&app, &cancel, target).await;
     {
         let mut current = state.cancel.lock().unwrap();
         if current.as_ref().is_some_and(|c| Arc::ptr_eq(c, &cancel)) {
@@ -103,10 +134,13 @@ fn cancel_login(state: State<'_, AuthState>) {
     }
 }
 
+/// Wylogowuje biezace konto i usuwa je z listy zapisanych.
 #[tauri::command]
 fn logout(state: State<'_, AuthState>) {
-    auth::forget_saved_login();
-    *state.account.lock().unwrap() = None;
+    let mut current = state.account.lock().unwrap();
+    if let Some(a) = current.take() {
+        auth::remove_account(&a.uuid);
+    }
 }
 
 #[tauri::command]
@@ -476,6 +510,10 @@ pub fn run() {
             cancel_login,
             logout,
             has_saved_login,
+            add_account,
+            switch_account,
+            list_accounts,
+            remove_account,
             open_url,
             get_profiles,
             save_profiles,

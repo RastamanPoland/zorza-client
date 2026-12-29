@@ -1,7 +1,8 @@
 //! Logowanie kontem Microsoft: kod urzadzenia -> Xbox Live -> XSTS -> Minecraft Services.
-//! Zapisany refresh token jest wspolny z wersja w Pythonie (plik auth.json).
+//! Kilka kont: auth.json trzyma liste kont z refresh tokenami i aktywne konto.
+//! Pole "refresh_token" aktywnego konta zostaje na gorze pliku dla wersji w Pythonie.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -50,12 +51,122 @@ fn auth_file() -> std::path::PathBuf {
     root_dir().join("auth.json")
 }
 
-pub fn has_saved_login() -> bool {
-    auth_file().exists()
+#[derive(Serialize, Deserialize, Clone, Default)]
+struct SavedAccount {
+    #[serde(default)]
+    uuid: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    refresh_token: String,
 }
 
-pub fn forget_saved_login() {
-    let _ = std::fs::remove_file(auth_file());
+#[derive(Default)]
+struct Store {
+    accounts: Vec<SavedAccount>,
+    active: String,
+}
+
+#[derive(Serialize)]
+pub struct AccountEntry {
+    pub uuid: String,
+    pub name: String,
+    pub active: bool,
+}
+
+/// Co zalogowac: aktywne konto, nowe konto albo konkretne zapisane konto.
+pub enum Target {
+    Active,
+    New,
+    Uuid(String),
+}
+
+fn load_store() -> Store {
+    let Some(v) = std::fs::read_to_string(auth_file()).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else {
+        return Store::default();
+    };
+    let mut accounts: Vec<SavedAccount> = serde_json::from_value(v["accounts"].clone()).unwrap_or_default();
+    accounts.retain(|a| !a.refresh_token.is_empty());
+    let mut active = v["active"].as_str().unwrap_or_default().to_string();
+    if accounts.is_empty() {
+        // stary format (wersja 0.8 i Python): jeden refresh token bez nazwy konta
+        if let Some(t) = v["refresh_token"].as_str().filter(|t| !t.is_empty()) {
+            accounts.push(SavedAccount { refresh_token: t.to_string(), ..Default::default() });
+            active.clear();
+        }
+    }
+    Store { accounts, active }
+}
+
+fn save_store(store: &Store) {
+    let path = auth_file();
+    if store.accounts.is_empty() {
+        let _ = std::fs::remove_file(&path);
+        return;
+    }
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let active_token = store
+        .accounts
+        .iter()
+        .find(|a| a.uuid == store.active)
+        .or(store.accounts.first())
+        .map(|a| a.refresh_token.clone())
+        .unwrap_or_default();
+    let data = json!({"accounts": store.accounts, "active": store.active, "refresh_token": active_token});
+    let _ = std::fs::write(&path, serde_json::to_string_pretty(&data).unwrap_or_default());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+}
+
+pub fn has_saved_login() -> bool {
+    !load_store().accounts.is_empty()
+}
+
+/// Zapisane konta z nazwa (konto ze starego formatu pojawi sie po pierwszym zalogowaniu).
+pub fn list_accounts() -> Vec<AccountEntry> {
+    let store = load_store();
+    store
+        .accounts
+        .iter()
+        .filter(|a| !a.uuid.is_empty())
+        .map(|a| AccountEntry { uuid: a.uuid.clone(), name: a.name.clone(), active: a.uuid == store.active })
+        .collect()
+}
+
+/// Usuwa zapisane konto. Zwraca uuid nowego aktywnego konta (puste, gdy nie ma kont).
+pub fn remove_account(uuid: &str) -> String {
+    let mut store = load_store();
+    store.accounts.retain(|a| a.uuid != uuid);
+    if store.active == uuid || !store.accounts.iter().any(|a| a.uuid == store.active) {
+        store.active = store.accounts.iter().find(|a| !a.uuid.is_empty()).map(|a| a.uuid.clone()).unwrap_or_default();
+    }
+    save_store(&store);
+    store.active
+}
+
+/// Zapamietuje konto po udanym logowaniu i ustawia je jako aktywne.
+fn remember(account: &Account, refresh_token: &str, used_token: Option<&str>) {
+    let mut store = load_store();
+    // konto ze starego formatu (bez uuid), z ktorego wlasnie sie zalogowano, zastepujemy pelnym wpisem
+    store.accounts.retain(|a| !(a.uuid.is_empty() && Some(a.refresh_token.as_str()) == used_token));
+    match store.accounts.iter_mut().find(|a| a.uuid == account.uuid) {
+        Some(a) => {
+            a.name = account.name.clone();
+            a.refresh_token = refresh_token.to_string();
+        }
+        None => store.accounts.push(SavedAccount {
+            uuid: account.uuid.clone(),
+            name: account.name.clone(),
+            refresh_token: refresh_token.to_string(),
+        }),
+    }
+    store.active = account.uuid.clone();
+    save_store(&store);
 }
 
 fn client_id() -> String {
@@ -67,23 +178,25 @@ fn client_id() -> String {
         .unwrap_or_else(|| MSA_CLIENT_ID.to_string())
 }
 
-fn saved_refresh_token() -> Option<String> {
-    let text = std::fs::read_to_string(auth_file()).ok()?;
-    let v: Value = serde_json::from_str(&text).ok()?;
-    v["refresh_token"].as_str().map(str::to_string).filter(|s| !s.is_empty())
-}
-
-fn save_refresh_token(token: &str) {
-    let path = auth_file();
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let _ = std::fs::write(&path, json!({ "refresh_token": token }).to_string());
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-    }
+fn refresh_token_for(target: &Target) -> Result<Option<String>, String> {
+    let store = load_store();
+    Ok(match target {
+        Target::New => None,
+        Target::Active => store
+            .accounts
+            .iter()
+            .find(|a| a.uuid == store.active)
+            .or(store.accounts.first())
+            .map(|a| a.refresh_token.clone()),
+        Target::Uuid(uuid) => Some(
+            store
+                .accounts
+                .iter()
+                .find(|a| &a.uuid == uuid)
+                .map(|a| a.refresh_token.clone())
+                .ok_or_else(|| tr!("This account is not saved", "To konto nie jest zapisane"))?,
+        ),
+    })
 }
 
 fn net_error(e: reqwest::Error) -> String {
@@ -129,12 +242,18 @@ async fn wait(secs: u64, cancel: &AtomicBool) -> Result<(), String> {
     Ok(())
 }
 
-async fn msa_token(app: &AppHandle, client: &reqwest::Client, cid: &str, cancel: &AtomicBool) -> Result<Value, String> {
-    if let Some(refresh) = saved_refresh_token() {
+async fn msa_token(
+    app: &AppHandle,
+    client: &reqwest::Client,
+    cid: &str,
+    cancel: &AtomicBool,
+    refresh: Option<&str>,
+) -> Result<Value, String> {
+    if let Some(refresh) = refresh {
         let (status, tok) = post_form(
             client,
             &format!("{MSA}/token"),
-            &[("client_id", cid), ("grant_type", "refresh_token"), ("refresh_token", &refresh), ("scope", SCOPE)],
+            &[("client_id", cid), ("grant_type", "refresh_token"), ("refresh_token", refresh), ("scope", SCOPE)],
         )
         .await?;
         if status == 200 {
@@ -179,17 +298,16 @@ async fn msa_token(app: &AppHandle, client: &reqwest::Client, cid: &str, cancel:
     Err(tr!("The sign-in code expired, try again", "Kod logowania wygasł, spróbuj ponownie"))
 }
 
-pub async fn login(app: &AppHandle, cancel: &AtomicBool) -> Result<Account, String> {
+pub async fn login(app: &AppHandle, cancel: &AtomicBool, target: Target) -> Result<Account, String> {
     let client = reqwest::Client::builder()
         .user_agent(user_agent())
         .timeout(Duration::from_secs(30))
         .build()
         .map_err(|e| e.to_string())?;
     let cid = client_id();
-    let tok = msa_token(app, &client, &cid, cancel).await?;
-    if let Some(refresh) = tok["refresh_token"].as_str() {
-        save_refresh_token(refresh);
-    }
+    let used = refresh_token_for(&target)?;
+    let tok = msa_token(app, &client, &cid, cancel, used.as_deref()).await?;
+    let refresh = tok["refresh_token"].as_str().map(str::to_string).or_else(|| used.clone()).unwrap_or_default();
     let access = tok["access_token"].as_str().ok_or_else(|| tr!("Microsoft returned no token", "Microsoft nie zwrócił tokenu"))?;
 
     let (status, xbl) = post_json(
@@ -250,9 +368,13 @@ pub async fn login(app: &AppHandle, cancel: &AtomicBool) -> Result<Account, Stri
         return Err(tr!("This account does not own Minecraft: Java Edition", "To konto nie ma kupionego Minecraft: Java Edition"));
     }
     let profile: Value = resp.error_for_status().map_err(|e| e.to_string())?.json().await.map_err(net_error)?;
-    Ok(Account {
+    let account = Account {
         name: profile["name"].as_str().unwrap_or("?").to_string(),
         uuid: profile["id"].as_str().unwrap_or_default().to_string(),
         token: mc_token,
-    })
+    };
+    if !refresh.is_empty() && !account.uuid.is_empty() {
+        remember(&account, &refresh, used.as_deref());
+    }
+    Ok(account)
 }

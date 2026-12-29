@@ -26,6 +26,8 @@
 
   // logowanie
   let account = $state(null);
+  let accounts = $state([]); // zapisane konta: { uuid, name, active }
+  let addingAccount = $state(false);
   let loggingIn = $state(false);
   let loginCode = $state(null);
   let menu = $state(null); // "account" | "folders" | null
@@ -210,13 +212,19 @@
   }
 
   // ------------------------------------------------------------- logowanie
-  async function login() {
+  async function refreshAccounts() {
+    accounts = await invoke("list_accounts").catch(() => []);
+  }
+
+  // command: "login" (aktywne konto), "add_account" (nowe) albo "switch_account" (z uuid)
+  async function login(command = "login", args = {}) {
     if (loggingIn) return;
     menu = null;
     loggingIn = true;
+    addingAccount = command === "add_account";
     setStatus(t("Signing in…", "Logowanie…"));
     try {
-      account = await invoke("login");
+      account = await invoke(command, args);
       setStatus(t(`Signed in as ${account.name}`, `Zalogowano jako ${account.name}`));
       if (playAfterLogin) {
         const pid = playAfterLogin;
@@ -228,8 +236,25 @@
       setStatus(String(e), true);
     } finally {
       loggingIn = false;
+      addingAccount = false;
       loginCode = null;
+      refreshAccounts();
     }
+  }
+
+  function switchAccount(a) {
+    if (a.uuid === account?.uuid) return (menu = null);
+    login("switch_account", { uuid: a.uuid });
+  }
+
+  async function removeAccount(a) {
+    if (!confirm(t(`Remove the account ${a.name} from the launcher?`, `Usunąć konto ${a.name} z launchera?`))) return;
+    await invoke("remove_account", { uuid: a.uuid });
+    if (account?.uuid === a.uuid) account = null;
+    await refreshAccounts();
+    setStatus(t(`Removed account ${a.name}`, `Usunięto konto ${a.name}`));
+    const next = accounts.find((x) => x.active);
+    if (!account && next) login("switch_account", { uuid: next.uuid });
   }
 
   async function cancelLogin() {
@@ -241,6 +266,7 @@
     menu = null;
     await invoke("logout");
     account = null;
+    await refreshAccounts();
     setStatus(t("Signed out", "Wylogowano"));
   }
 
@@ -471,6 +497,7 @@
         addLog(`${t("Launcher folder", "Folder launchera")}: ${info.data_dir}`);
         setStatus(t("Ready", "Gotowe"));
         refreshModCount();
+        await refreshAccounts();
         if (await invoke("has_saved_login")) login(); // ciche odświeżenie zapisanej sesji
         versions = ["latest", ...(await invoke("list_versions"))];
       } catch (e) {
@@ -513,15 +540,30 @@
     <div class="spacer"></div>
     <div class="menu-wrap">
       <button
-        onclick={(e) => { e.stopPropagation(); account ? (menu = menu === "account" ? null : "account") : login(); }}
+        onclick={(e) => {
+          e.stopPropagation();
+          account || accounts.length ? (menu = menu === "account" ? null : "account") : login("add_account");
+        }}
         disabled={loggingIn && !loginCode}
       >
         {#if loggingIn}{t("Signing in…", "Logowanie…")}{:else if account}● {account.name} ▾{:else}{t("Sign in", "Zaloguj się")}{/if}
       </button>
-      {#if menu === "account" && account}
-        <div class="menu">
-          <div class="menu-item muted">{t("Signed in", "Zalogowano")}: {account.name}</div>
-          <button class="menu-item" onclick={logout}>{t("Sign out", "Wyloguj")}</button>
+      {#if menu === "account"}
+        <div class="menu" onclick={(e) => e.stopPropagation()} role="presentation">
+          <div class="menu-item muted">{t("Accounts", "Konta")}</div>
+          {#each accounts as a (a.uuid)}
+            <div class="account-row">
+              <button class="menu-item" class:current={a.uuid === account?.uuid} onclick={() => switchAccount(a)}>
+                {a.uuid === account?.uuid ? "●" : "○"} {a.name}
+              </button>
+              <button class="remove" title={t("Remove account", "Usuń konto")} onclick={() => removeAccount(a)}>✕</button>
+            </div>
+          {/each}
+          <div class="sep"></div>
+          <button class="menu-item" onclick={() => login("add_account")}>＋ {t("Add account", "Dodaj konto")}</button>
+          {#if account}
+            <button class="menu-item" onclick={logout}>{t("Sign out", "Wyloguj")} ({account.name})</button>
+          {/if}
         </div>
       {/if}
     </div>
@@ -593,6 +635,14 @@
       <p class="muted">{t("Go to", "Wejdź na")} {loginCode.uri} {t("and enter the code:", "i wpisz kod:")}</p>
       <div class="code">{loginCode.code}</div>
       <p class="muted small">{t("The code is already on your clipboard. This window closes by itself after you sign in.", "Kod jest już w schowku. Okno zamknie się samo po zalogowaniu.")}</p>
+      {#if addingAccount}
+        <p class="muted small">
+          {t(
+            "Adding another account: on the Microsoft page sign in with that account. If the page signs you in automatically, choose “Use another account”.",
+            "Dodajesz kolejne konto: na stronie Microsoftu zaloguj się tym kontem. Jeśli strona zaloguje Cię automatycznie, wybierz „Użyj innego konta”.",
+          )}
+        </p>
+      {/if}
       <div class="row">
         <button class="primary" onclick={() => invoke("open_url", { url: loginCode.uri })}>{t("Open page", "Otwórz stronę")}</button>
         <button onclick={copyCode}>{t("Copy code", "Kopiuj kod")}</button>
@@ -775,6 +825,12 @@
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
   }
   .menu.left { left: 0; right: auto; }
+  .account-row { display: flex; align-items: center; }
+  .account-row .menu-item { flex: 1; }
+  .menu-item.current { color: var(--green); font-weight: 600; }
+  .remove { background: none; color: var(--muted); padding: 6px 9px; }
+  .remove:hover { color: var(--red); background: var(--panel2); }
+  .sep { height: 1px; background: var(--line); margin: 4px 2px; }
   .menu-item { display: block; width: 100%; text-align: left; padding: 8px 10px; background: none; border-radius: 6px; }
 
   .body { flex: 1; display: flex; min-height: 0; }
