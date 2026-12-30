@@ -269,27 +269,28 @@
 </div>
 
 <style>
-  .overlay { position: fixed; inset: 0; background: rgba(4, 6, 16, 0.75); display: grid; place-items: center; z-index: 15; }
+  .overlay { position: fixed; inset: 0; background: rgba(3, 4, 10, 0.66); backdrop-filter: blur(6px); display: grid; place-items: center; z-index: 15; }
   .panel {
-    width: min(1180px, 96vw); height: min(760px, 94vh); background: var(--bg); border: 1px solid var(--line);
-    border-radius: 12px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
+    width: min(1180px, 96vw); height: min(760px, 94vh); background: rgba(12, 15, 28, 0.97); border: 1px solid var(--line);
+    border-radius: 18px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
   }
-  .tabs, .search, .bottom { display: flex; gap: 6px; padding: 8px 12px; background: var(--panel); align-items: center; }
-  .tabs { padding-top: 10px; }
-  .tabs .on { background: var(--select); }
+  .tabs, .search, .bottom { display: flex; gap: 6px; padding: 8px 16px; align-items: center; }
+  .tabs { padding-top: 16px; }
+  .bottom { padding-bottom: 14px; border-top: 1px solid var(--line); }
+  .tabs .on { background: rgba(61, 220, 151, 0.14); border-color: rgba(61, 220, 151, 0.35); }
   .spacer { flex: 1; }
   .search input { flex: 1; }
   .search select { width: 220px; }
   input, select {
-    padding: 7px 9px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
-    border-radius: 6px; outline: none; user-select: text;
+    padding: 7px 9px; font: inherit; color: var(--text); background: rgba(5, 7, 14, 0.7); border: 1px solid var(--line);
+    border-radius: 10px; outline: none; user-select: text;
   }
   input:focus { border-color: var(--green); }
   .content { flex: 1; display: flex; min-height: 0; }
-  .results { flex: 1; overflow: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
-  .result { display: flex; gap: 10px; align-items: center; text-align: left; background: none; padding: 8px; border-radius: 8px; }
-  .result:hover { background: var(--panel2); }
-  .result.sel { background: var(--select); }
+  .results { flex: 1; overflow: auto; padding: 10px 16px; display: flex; flex-direction: column; gap: 6px; }
+  .result { display: flex; gap: 10px; align-items: center; text-align: left; background: rgba(5, 7, 14, 0.6); padding: 9px; border-radius: 12px; }
+  .result:hover { background: var(--glass-hi); }
+  .result.sel { background: var(--select); border-color: rgba(61, 220, 151, 0.35); }
   .result img, .noicon { width: 40px; height: 40px; border-radius: 8px; flex: none; object-fit: cover; }
   .noicon { display: grid; place-items: center; background: var(--panel2); font-weight: 700; }
   .rtext { min-width: 0; }
@@ -297,7 +298,7 @@
   .ok { color: var(--green); margin-right: 4px; }
   .clip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .more { margin: 8px auto; }
-  .details { width: 400px; flex: none; background: var(--panel); padding: 16px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+  .details { width: 400px; flex: none; border-left: 1px solid var(--line); padding: 16px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
   .head { display: flex; gap: 12px; align-items: center; }
   .head img { width: 64px; height: 64px; border-radius: 12px; object-fit: cover; }
   .dtitle { font-size: 17px; font-weight: 700; }

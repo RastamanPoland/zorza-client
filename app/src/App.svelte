@@ -571,8 +571,12 @@
           disabled={loggingIn && !loginCode}
         >
           {#if account}
-            <img class="avatar" src={`https://crafatar.com/avatars/${account.uuid}?size=48&overlay`} alt=""
-              onerror={(e) => (e.currentTarget.style.visibility = "hidden")} />
+            <span class="avatar empty">
+              {account.name[0]}
+              {#key account.uuid}
+                <img src={`https://crafatar.com/avatars/${account.uuid}?size=48&overlay`} alt="" onerror={(e) => (e.currentTarget.hidden = true)} />
+              {/key}
+            </span>
           {:else}
             <span class="avatar empty"><Icon name="user" size={16} /></span>
           {/if}
@@ -587,8 +591,10 @@
             {#each accounts as a (a.uuid)}
               <div class="account-row">
                 <button class="menu-item" class:current={a.uuid === account?.uuid} onclick={() => switchAccount(a)}>
-                  <img class="mini-avatar" src={`https://crafatar.com/avatars/${a.uuid}?size=32&overlay`} alt=""
-                    onerror={(e) => (e.currentTarget.style.visibility = "hidden")} />
+                  <span class="avatar empty mini">
+                    {a.name[0]}
+                    <img src={`https://crafatar.com/avatars/${a.uuid}?size=32&overlay`} alt="" onerror={(e) => (e.currentTarget.hidden = true)} />
+                  </span>
                   {a.name}
                 </button>
                 <button class="remove" title={t("Remove account", "Usuń konto")} onclick={() => removeAccount(a)}>✕</button>
@@ -647,6 +653,9 @@
             </div>
           {/if}
           <p class="hero-status" class:err={status.error}>{status.text}</p>
+          {#if progress > 0 && !busy}
+            <div class="bar hero-bar"><div class="fill" style:width="{Math.round(progress * 100)}%"></div></div>
+          {/if}
         </div>
 
         <div class="quick">
@@ -707,7 +716,7 @@
             <button class="primary wide" onclick={() => play()} disabled={busy}>
               {#if busyPid}{t("Starting…", "Uruchamianie…")}{:else if runningPid}{t("Playing", "W grze")}{:else}{t("Play", "Graj")}{/if}
             </button>
-            <button class="danger full" onclick={stop} disabled={runningPid !== data.selected}>{t("Stop", "Zatrzymaj")}</button>
+            <button class="danger full center" onclick={stop} disabled={runningPid !== data.selected}>{t("Stop", "Zatrzymaj")}</button>
             <div class="gap"></div>
             <button class="full" onclick={() => openEdit()}><Icon name="edit" size={16} /> {t("Edit profile…", "Edytuj profil…")}</button>
             <button class="full" onclick={() => openDownloader()}><Icon name="box" size={16} /> {t("Get mods and packs…", "Pobierz mody i paczki…")}</button>
@@ -927,12 +936,12 @@
       radial-gradient(1px 1px at 6% 47%, #fff 50%, transparent 51%), radial-gradient(1px 1px at 53% 5%, #fff 50%, transparent 51%);
     animation: twinkle 6s ease-in-out infinite alternate; }
   @keyframes twinkle { from { opacity: 0.35; } to { opacity: 0.7; } }
-  .ribbon { position: absolute; left: -20%; width: 140%; border-radius: 50%; filter: blur(46px); mix-blend-mode: screen;
+  .ribbon { position: absolute; left: -20%; width: 140%; border-radius: 50%; filter: blur(max(46px, 6vh)); mix-blend-mode: screen;
     animation: sway 18s ease-in-out infinite alternate; }
-  .r1 { top: 8%; height: 160px; opacity: 0.55; background: linear-gradient(90deg, transparent 5%, #3ddc97 30%, #2bc4c9 55%, transparent 85%); }
-  .r2 { top: 20%; height: 120px; opacity: 0.35; animation-duration: 24s; animation-direction: alternate-reverse;
+  .r1 { top: 8%; height: max(160px, 24vh); opacity: 0.55; background: linear-gradient(90deg, transparent 5%, #3ddc97 30%, #2bc4c9 55%, transparent 85%); }
+  .r2 { top: 20%; height: max(120px, 18vh); opacity: 0.35; animation-duration: 24s; animation-direction: alternate-reverse;
     background: linear-gradient(90deg, transparent 15%, #2bc4c9 40%, #3ddc97 60%, transparent 90%); }
-  .r3 { top: 2%; height: 140px; opacity: 0.32; animation-duration: 30s;
+  .r3 { top: 2%; height: max(140px, 21vh); opacity: 0.32; animation-duration: 30s;
     background: linear-gradient(90deg, transparent 0%, #8b5cf6 35%, transparent 60%, #8b5cf6 85%, transparent 100%); }
   @keyframes sway {
     from { transform: translateX(-6%) skewY(-4deg) scaleY(0.9); }
@@ -958,10 +967,12 @@
   .crumb { font-size: 13px; letter-spacing: 2px; text-transform: uppercase; color: var(--muted); font-weight: 600; }
   .account { display: flex; align-items: center; gap: 10px; padding: 6px 12px 6px 6px; border-radius: 999px;
     background: var(--glass); backdrop-filter: blur(14px); }
-  .avatar { width: 30px; height: 30px; border-radius: 8px; image-rendering: pixelated; }
+  .avatar { position: relative; width: 30px; height: 30px; flex: none; border-radius: 8px; overflow: hidden; font-weight: 700; }
+  .avatar img { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
+  .avatar img[hidden] { display: none; }
   .avatar.empty { display: grid; place-items: center; background: var(--panel2); color: var(--muted); }
+  .avatar.mini { display: inline-grid; width: 20px; height: 20px; border-radius: 5px; vertical-align: -5px; margin-right: 6px; font-size: 11px; }
   .acc-name { font-weight: 600; }
-  .mini-avatar { width: 20px; height: 20px; border-radius: 5px; vertical-align: -5px; margin-right: 6px; image-rendering: pixelated; }
 
   .menu-wrap { position: relative; }
   .menu { position: absolute; right: 0; top: calc(100% + 6px); min-width: 230px; z-index: 30; padding: 6px;
@@ -998,11 +1009,13 @@
   .picker-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
   .picker-text b, .picker-text small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .picker-text small { color: var(--muted); }
-  .picker-menu { left: 0; right: auto; top: auto; bottom: calc(100% + 6px); max-height: 50vh; overflow: auto; }
+  .picker-menu { left: 0; right: auto; width: 320px; max-height: 38vh; overflow: auto; }
+  .picker-menu .menu-item { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .dot { width: 38px; height: 38px; flex: none; border-radius: 11px; display: grid; place-items: center; font-weight: 900; color: var(--bg); }
   .dot.small { width: 22px; height: 22px; border-radius: 6px; font-size: 12px; display: inline-grid; vertical-align: -6px; margin-right: 8px; }
   .hero-status { margin: 16px 0 0; color: var(--muted); font-size: 13px; min-height: 18px; user-select: text; }
   .hero-status.err { color: var(--red); }
+  .hero-bar { width: 260px; margin-top: 10px; }
 
   .quick { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; margin-top: 30px; }
   .card { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 18px; border-radius: 16px; text-align: left;
@@ -1011,10 +1024,24 @@
   .card:hover { transform: translateY(-2px); background: var(--glass-hi); }
   .card small { color: var(--muted); }
 
+  /* duże monitory: większy ekran startowy, wyśrodkowany w pionie */
+  @media (min-width: 1700px) and (min-height: 900px) {
+    .home { padding: 0 7vw 6vh; }
+    .hero { margin: auto 0; }
+    .eyebrow { font-size: 17px; letter-spacing: 6px; }
+    .title { font-size: min(10vw, 20vh); }
+    .tag { font-size: 21px; margin: 18px 0 40px; }
+    .launch { height: 84px; min-width: 360px; font-size: 26px; border-radius: 20px; }
+    .picker { height: 84px; min-width: 340px; font-size: 17px; padding: 0 22px 0 18px; border-radius: 20px; }
+    .picker .dot { width: 50px; height: 50px; font-size: 20px; }
+    .hero-status { font-size: 16px; }
+    .card { padding: 26px; font-size: 17px; }
+  }
+
   /* ---------- profile ---------- */
   .profiles { flex: 1; display: flex; min-height: 0; }
   .grid { flex: 1; padding: 6px 22px 22px; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-    align-content: start; gap: 14px; overflow: auto; }
+    grid-auto-rows: 158px; align-content: start; gap: 14px; overflow: auto; }
   .pcard { padding: 0 0 14px; border-radius: 16px; overflow: hidden; text-align: center; background: var(--glass); backdrop-filter: blur(16px); }
   .pcard:hover { transform: translateY(-2px); }
   .pcard.selected { border-color: rgba(61, 220, 151, 0.6); box-shadow: 0 0 0 1px rgba(61, 220, 151, 0.4), 0 10px 30px rgba(61, 220, 151, 0.15); }
@@ -1030,11 +1057,12 @@
   .side { width: 270px; flex: none; margin: 6px 22px 22px 0; padding: 0 18px 18px; border-radius: 18px; overflow: auto;
     display: flex; flex-direction: column; align-items: center; gap: 7px; background: var(--glass); backdrop-filter: blur(16px);
     border: 1px solid var(--line); }
-  .big-icon { width: 80px; height: 80px; margin-top: 22px; border-radius: 22px; display: grid; place-items: center;
+  .big-icon { width: 80px; height: 80px; flex: none; margin-top: 22px; border-radius: 22px; display: grid; place-items: center;
     font-size: 38px; font-weight: 900; color: var(--bg); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); }
   .side-name { font-size: 18px; font-weight: 800; margin-top: 6px; text-align: center; }
-  .side .full { display: flex; align-items: center; gap: 8px; }
-  .wide { width: 100%; margin-top: 12px; padding: 12px; font-size: 15px; letter-spacing: 1px; }
+  .side .full { display: flex; align-items: center; gap: 8px; flex: none; }
+  .side .center { justify-content: center; }
+  .wide { width: 100%; flex: none; margin-top: 12px; padding: 12px; font-size: 15px; letter-spacing: 1px; }
   .full { width: 100%; }
   .gap { height: 6px; }
   .muted { color: var(--muted); font-size: 12px; }
