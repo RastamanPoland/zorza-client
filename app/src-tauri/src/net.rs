@@ -7,6 +7,8 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::content::CfRoute;
+
 #[derive(Clone, Debug)]
 pub struct Task {
     pub url: String,
@@ -44,6 +46,10 @@ mod tests {
         assert!(super::is_curseforge_cdn("https://edge.forgecdn.net/files/1/2/a.jar"));
         assert!(!super::is_curseforge_cdn("https://evilforgecdn.net/a"));
         assert!(!super::is_curseforge_cdn("https://cdn.modrinth.com/a"));
+        assert_eq!(
+            super::via_proxy("https://cf.example.com", "https://edge.forgecdn.net/files/1/2/a.jar"),
+            "https://cf.example.com/cdn/edge.forgecdn.net/files/1/2/a.jar"
+        );
     }
 }
 
@@ -71,14 +77,19 @@ fn is_curseforge_cdn(url: &str) -> bool {
     host == "forgecdn.net" || host.ends_with(".forgecdn.net")
 }
 
+/// https://edge.forgecdn.net/files/… -> {posrednik}/cdn/edge.forgecdn.net/files/…
+fn via_proxy(base: &str, url: &str) -> String {
+    format!("{base}/cdn/{}", url.trim_start_matches("https://"))
+}
+
 async fn fetch(client: &reqwest::Client, t: &Task) -> Result<Vec<u8>, String> {
-    let mut req = client.get(&t.url);
-    if is_curseforge_cdn(&t.url) {
-        let key = crate::content::cf_key(); // CurseForge wymaga klucza takze przy pobieraniu plikow
-        if !key.is_empty() {
-            req = req.header("x-api-key", key);
-        }
-    }
+    // CurseForge wymaga klucza takze przy pobieraniu plikow: dokleja go posrednik albo my (wlasny klucz)
+    let route = if is_curseforge_cdn(&t.url) { crate::content::cf_route() } else { CfRoute::Off };
+    let req = match route {
+        CfRoute::Proxy(base) => client.get(via_proxy(&base, &t.url)),
+        CfRoute::Key(key) => client.get(&t.url).header("x-api-key", key),
+        CfRoute::Off => client.get(&t.url),
+    };
     let bytes = req
         .send()
         .await

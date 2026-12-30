@@ -51,8 +51,8 @@ jobs:
 
       - name: Kompilacja
         env:
-          # klucz CurseForge z sekretów repozytorium; bez niego CurseForge działa tylko z kluczem wpisanym w Ustawieniach
-          ZORZA_CURSEFORGE_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+          # publiczny adres pośrednika CurseForge (Settings → Variables); samego klucza nie wbudowujemy, bo z .exe da się go wyciągnąć
+          ZORZA_CURSEFORGE_PROXY: ${{ vars.CURSEFORGE_PROXY_URL }}
         run: npx tauri build --bundles ${{ matrix.bundles }}
 
       - name: Testy Rust (Linux)

@@ -99,6 +99,7 @@ pub fn load_config() -> Value {
         ("memory_mb", json!(4096)),
         ("java_path", json!("")),
         ("curseforge_api_key", json!("")),
+        ("curseforge_proxy", json!("")),
         ("language", json!("en")),
     ];
     let obj = cfg.as_object_mut().unwrap();
@@ -112,13 +113,17 @@ pub fn load_config() -> Value {
 pub fn save_config(update: &Map<String, Value>) -> Result<Value, String> {
     let mut cfg = load_config();
     let obj = cfg.as_object_mut().unwrap();
-    for key in ["memory_mb", "java_path", "curseforge_api_key", "language"] {
+    for key in ["memory_mb", "java_path", "curseforge_api_key", "curseforge_proxy", "language"] {
         if let Some(v) = update.get(key) {
             obj.insert(key.into(), v.clone());
         }
     }
     if !matches!(obj["language"].as_str(), Some("en" | "pl")) {
         obj.insert("language".into(), json!("en"));
+    }
+    let proxy = obj["curseforge_proxy"].as_str().unwrap_or_default().trim().to_string();
+    if !proxy.is_empty() && crate::content::proxy_url(&proxy).is_none() {
+        return Err(tr!("The CurseForge server address must start with https:// (http:// only in your home network)", "Adres serwera CurseForge musi zaczynać się od https:// (http:// tylko w sieci domowej)"));
     }
     let ram = obj["memory_mb"].as_u64().unwrap_or(0);
     if !(1024..=65536).contains(&ram) {

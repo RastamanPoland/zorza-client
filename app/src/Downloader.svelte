@@ -54,7 +54,7 @@
   async function load(more = false) {
     if (source === "curseforge" && !cfKey) {
       results = [];
-      info = { text: t("No CurseForge API key. Enter your own in Settings or use Modrinth.", "Brak klucza API CurseForge. Wpisz własny w Ustawieniach albo użyj Modrinth."), error: true };
+      info = { text: t("CurseForge is not set up. Enter the CurseForge server address or your own API key in Settings, or use Modrinth.", "CurseForge nie jest skonfigurowany. Wpisz w Ustawieniach adres serwera CurseForge albo własny klucz API, albo użyj Modrinth."), error: true };
       return;
     }
     if (kind === "mod" && profile.loader === "vanilla") {
@@ -158,7 +158,7 @@
   }
 
   onMount(async () => {
-    cfKey = await invoke("has_curseforge_key").catch(() => false);
+    cfKey = await invoke("has_curseforge").catch(() => false);
     worlds = await invoke("list_worlds", { pid }).catch(() => []);
     world = worlds[0] || "";
     refreshInstalled();

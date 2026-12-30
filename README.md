@@ -13,7 +13,7 @@ Zorza Client is a hobby launcher for **Minecraft: Java Edition** that installs a
 - Prism-style layout: profile tiles, side panel with actions, profile editor (version, mods, per-profile RAM and JVM arguments) and a separate mod browser.
 - Profiles: each profile has its own game folder (mods, worlds, options), game version, mod loader and optional loader version pin. Mods can be enabled or disabled without deleting them.
 - Browses and installs **modpacks** (Modrinth `.mrpack` and CurseForge packs for any supported loader, also from a local file), **resource packs** and **data packs** (into a chosen world), with a details panel showing the full description, links, license and categories.
-- Installs mods matching the profile's loader (Quilt profiles also accept Fabric mods) from **Modrinth** and **CurseForge** (CurseForge requires the user's own API key), including required dependencies. Mods whose authors disallow third-party distribution are not downloaded.
+- Installs mods matching the profile's loader (Quilt profiles also accept Fabric mods) from **Modrinth** and **CurseForge** (through a small proxy server that keeps the API key, see `proxy/`, or with the user's own API key), including required dependencies. Mods whose authors disallow third-party distribution are not downloaded.
 
 ## What it does not do
 
@@ -50,7 +50,7 @@ Zorza Client to hobbystyczny launcher do **Minecraft: Java Edition**, który ins
 - Pobiera grę, biblioteki, zasoby i Javę **bezpośrednio z oficjalnych serwerów Mojangu** i sprawdza sumy kontrolne.
 - Loguje **wyłącznie kontem Microsoft**; nie obsługuje kont nonpremium ani trybu offline.
 - Nie rozpowszechnia plików gry i nie zawiera cheatów.
-- Profile z osobnymi folderami gry oraz instalowanie modów pasujących do loadera profilu z Modrinth i CurseForge (CurseForge wymaga własnego klucza API).
+- Profile z osobnymi folderami gry oraz instalowanie modów pasujących do loadera profilu z Modrinth i CurseForge (CurseForge przez pośrednika z folderu `proxy/` albo z własnym kluczem API).
 - Lokalnie zapisuje tylko token odświeżania Microsoft (`auth.json`), żeby nie trzeba było logować się za każdym razem.
 
 Modpacki (Modrinth i CurseForge), paczki zasobów i paczki danych, podgląd pełnego opisu i linków.

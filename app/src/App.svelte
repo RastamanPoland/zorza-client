@@ -17,7 +17,7 @@
   let progress = $state(0);
   let versions = $state(["latest"]);
   let data = $state({ selected: "default", profiles: {} });
-  let config = $state({ memory_mb: 4096, java_path: "", curseforge_api_key: "", language: "en" });
+  let config = $state({ memory_mb: 4096, java_path: "", curseforge_api_key: "", curseforge_proxy: "", language: "en" });
 
   // gra
   let busyPid = $state(null); // profil, który się uruchamia
@@ -339,6 +339,7 @@
         memory_mb: String(config.memory_mb ?? 4096),
         java_path: config.java_path || "",
         curseforge_api_key: config.curseforge_api_key || "",
+        curseforge_proxy: config.curseforge_proxy || "",
         language: i18n.lang,
       },
     };
@@ -399,6 +400,7 @@
       memory_mb: ram,
       java_path: f.java_path.trim(),
       curseforge_api_key: f.curseforge_api_key.trim(),
+      curseforge_proxy: f.curseforge_proxy.trim(),
       language: f.language,
     };
     try {
@@ -905,7 +907,8 @@
         </label>
         <label>{t("Game RAM (MB)", "Pamięć RAM dla gry (MB)")} <input bind:value={dialog.form.memory_mb} inputmode="numeric" /></label>
         <label>{t("Java path (empty = download from Mojang)", "Ścieżka do Javy (puste = pobierz od Mojangu)")} <input bind:value={dialog.form.java_path} /></label>
-        <label>{t("Your own CurseForge API key", "Własny klucz API CurseForge")} <input type="password" bind:value={dialog.form.curseforge_api_key} /></label>
+        <label>{t("CurseForge server (empty = built-in)", "Serwer CurseForge (puste = wbudowany)")} <input bind:value={dialog.form.curseforge_proxy} placeholder="https://" /></label>
+        <label>{t("Your own CurseForge API key (used only without a server above)", "Własny klucz API CurseForge (używany tylko bez serwera powyżej)")} <input type="password" bind:value={dialog.form.curseforge_api_key} /></label>
       {/if}
       {#if dialog.error}<p class="error">{dialog.error}</p>{/if}
       <div class="row end">

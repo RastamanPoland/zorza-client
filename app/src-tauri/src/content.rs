@@ -73,13 +73,45 @@ pub struct InstalledFile {
 
 // ------------------------------------------------------------------ pomocnicze
 
-/// Wlasny klucz z ustawien albo klucz wbudowany podczas kompilacji (ZORZA_CURSEFORGE_KEY).
-pub fn cf_key() -> String {
-    let own = profiles::load_config()["curseforge_api_key"].as_str().unwrap_or_default().trim().to_string();
-    if !own.is_empty() {
-        return own;
+/// Droga do CurseForge: przez posrednika (klucz jest na serwerze) albo wprost, z wlasnym kluczem gracza.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CfRoute {
+    Proxy(String),
+    Key(String),
+    Off,
+}
+
+/// Adres posrednika bez koncowego "/". HTTP tylko dla tego komputera i sieci domowej.
+pub fn proxy_url(raw: &str) -> Option<String> {
+    let url = reqwest::Url::parse(raw.trim()).ok()?;
+    let host = url.host_str()?;
+    let local = host == "localhost"
+        || host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_private() || ip.is_loopback());
+    let scheme_ok = url.scheme() == "https" || url.scheme() == "http" && local;
+    if !scheme_ok || !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() {
+        return None;
     }
-    option_env!("ZORZA_CURSEFORGE_KEY").unwrap_or_default().trim().to_string()
+    Some(url.as_str().trim_end_matches('/').to_string())
+}
+
+fn pick_route(own_proxy: &str, own_key: &str, built_in_proxy: &str) -> CfRoute {
+    if let Some(url) = proxy_url(own_proxy) {
+        CfRoute::Proxy(url)
+    } else if !own_key.trim().is_empty() {
+        CfRoute::Key(own_key.trim().to_string())
+    } else {
+        proxy_url(built_in_proxy).map_or(CfRoute::Off, CfRoute::Proxy)
+    }
+}
+
+/// Kolejnosc: serwer z ustawien, wlasny klucz, serwer wbudowany przy kompilacji (ZORZA_CURSEFORGE_PROXY).
+pub fn cf_route() -> CfRoute {
+    let cfg = profiles::load_config();
+    pick_route(
+        cfg["curseforge_proxy"].as_str().unwrap_or_default(),
+        cfg["curseforge_api_key"].as_str().unwrap_or_default(),
+        option_env!("ZORZA_CURSEFORGE_PROXY").unwrap_or_default(),
+    )
 }
 
 fn mr_loaders(loader: &str) -> Vec<&'static str> {
@@ -136,23 +168,43 @@ fn arr(v: &Value) -> Vec<Value> {
     v.as_array().cloned().unwrap_or_default()
 }
 
-async fn cf_send(req: reqwest::RequestBuilder, key: &str) -> Result<Value, String> {
-    if key.is_empty() {
-        return Err(tr!("No CurseForge API key. Enter your own in Settings or use Modrinth.", "Brak klucza API CurseForge. Wpisz własny w Ustawieniach albo użyj Modrinth."));
+async fn cf_send(client: &reqwest::Client, path: &str, body: Option<Value>) -> Result<Value, String> {
+    let route = cf_route();
+    let base = match &route {
+        CfRoute::Proxy(url) => format!("{url}/v1"),
+        CfRoute::Key(_) => CURSEFORGE.to_string(),
+        CfRoute::Off => return Err(tr!("CurseForge is not set up. Enter the CurseForge server address or your own API key in Settings, or use Modrinth.", "CurseForge nie jest skonfigurowany. Wpisz w Ustawieniach adres serwera CurseForge albo własny klucz API, albo użyj Modrinth.")),
+    };
+    let url = format!("{base}{path}");
+    let mut req = match body {
+        Some(b) => client.post(url).json(&b),
+        None => client.get(url),
+    };
+    if let CfRoute::Key(key) = &route {
+        req = req.header("x-api-key", key);
     }
-    let resp = req.header("x-api-key", key).header("Accept", "application/json").send().await.map_err(|e| e.to_string())?;
+    let proxied = matches!(route, CfRoute::Proxy(_));
+    let resp = req.header("Accept", "application/json").send().await.map_err(|e| {
+        if proxied {
+            tr!("The CurseForge server is not responding. Modrinth still works.", "Serwer CurseForge nie odpowiada. Modrinth działa normalnie.")
+        } else {
+            e.to_string()
+        }
+    })?;
     match resp.status().as_u16() {
+        429 => Err(tr!("Too many CurseForge requests. Try again in a minute.", "Za dużo zapytań do CurseForge. Spróbuj ponownie za minutę.")),
+        401 | 403 | 500..=599 if proxied => Err(tr!("The CurseForge server is temporarily unavailable. Modrinth still works.", "Serwer CurseForge jest chwilowo niedostępny. Modrinth działa normalnie.")),
         401 | 403 => Err(tr!("CurseForge rejected the API key (check it in Settings)", "CurseForge odrzucił klucz API (sprawdź go w Ustawieniach)")),
         _ => resp.error_for_status().map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string()),
     }
 }
 
 async fn cf_get(client: &reqwest::Client, path: &str) -> Result<Value, String> {
-    cf_send(client.get(format!("{CURSEFORGE}{path}")), &cf_key()).await
+    cf_send(client, path, None).await
 }
 
 async fn cf_post(client: &reqwest::Client, path: &str, body: Value) -> Result<Value, String> {
-    cf_send(client.post(format!("{CURSEFORGE}{path}")).json(&body), &cf_key()).await
+    cf_send(client, path, Some(body)).await
 }
 
 fn cf_sha1(f: &Value) -> Option<String> {
@@ -894,6 +946,19 @@ mod tests {
     fn loaders() {
         assert_eq!(mr_loaders("quilt"), vec!["quilt", "fabric"]);
         assert_eq!(cf_loader("neoforge"), Some(6));
+    }
+
+    #[test]
+    fn curseforge_route() {
+        let p = |u: &str| CfRoute::Proxy(u.to_string());
+        assert_eq!(pick_route("https://cf.example.com/", "klucz", ""), p("https://cf.example.com"));
+        assert_eq!(pick_route("", "klucz", "https://cf.example.com"), CfRoute::Key("klucz".into()));
+        assert_eq!(pick_route("", "", "https://cf.example.com"), p("https://cf.example.com"));
+        assert_eq!(pick_route("", " ", ""), CfRoute::Off);
+        assert_eq!(proxy_url("http://192.168.1.10:8787").as_deref(), Some("http://192.168.1.10:8787"));
+        for bad in ["http://cf.example.com", "http://8.8.8.8", "cf.example.com", "ftp://x.pl", "https://a:b@x.pl", "https://x.pl/?a=1"] {
+            assert_eq!(proxy_url(bad), None, "{bad}");
+        }
         assert!(mr_loaders("vanilla").is_empty());
         assert_eq!(query(&[("q", "a b/ł".into())]), "q=a%20b%2F%C5%82");
     }

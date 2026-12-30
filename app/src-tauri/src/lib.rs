@@ -364,8 +364,8 @@ async fn loader_versions(loader: String, game_version: String) -> Result<Vec<gam
 }
 
 #[tauri::command]
-fn has_curseforge_key() -> bool {
-    !content::cf_key().is_empty()
+fn has_curseforge() -> bool {
+    content::cf_route() != content::CfRoute::Off
 }
 
 // -------------------------------------------------------------------------- gra
@@ -536,7 +536,7 @@ pub fn run() {
             list_worlds,
             installed_keys,
             loader_versions,
-            has_curseforge_key
+            has_curseforge
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Zorza Client");

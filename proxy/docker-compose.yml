@@ -1,0 +1,28 @@
+services:
+  proxy:
+    build: .
+    restart: unless-stopped
+    environment:
+      CURSEFORGE_API_KEY_FILE: /run/secrets/curseforge_key
+      TRUST_CF_HEADER: "1"
+    secrets: [curseforge_key]
+    ports:
+      - "8787:8787" # tylko sieć domowa; nie przekierowuj tego portu na routerze
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: { options: { max-size: "5m", max-file: "3" } }
+
+  # Cloudflare Tunnel, uruchamiany tylko z: docker compose --profile tunnel up -d
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: [tunnel]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    depends_on: [proxy]
+
+secrets:
+  curseforge_key:
+    file: ./curseforge_key.txt
