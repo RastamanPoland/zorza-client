@@ -8,6 +8,7 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 use crate::game::Reporter;
+use crate::jar::{self, Problem};
 use crate::net::{download, download_all, get_json, Task};
 use crate::{profiles, root_dir};
 
@@ -106,6 +107,9 @@ fn pick_route(own_proxy: &str, own_key: &str, built_in_proxy: &str) -> CfRoute {
 
 /// Kolejnosc: serwer z ustawien, wlasny klucz, serwer wbudowany przy kompilacji (ZORZA_CURSEFORGE_PROXY).
 pub fn cf_route() -> CfRoute {
+    if cfg!(test) {
+        return pick_route(&std::env::var("ZORZA_TEST_PROXY").unwrap_or_default(), "", ""); // testy nie czytaja ustawien gracza
+    }
     let cfg = profiles::load_config();
     pick_route(
         cfg["curseforge_proxy"].as_str().unwrap_or_default(),
@@ -273,43 +277,6 @@ pub fn resourcepack_index(game_dir: &Path) -> PathBuf {
 }
 pub fn datapack_index(world: &Path) -> PathBuf {
     world.join("zorza_datapacks.json")
-}
-
-/// Pobiera plik, usuwa starsza wersje tego samego projektu i zapisuje wpis w indeksie.
-#[allow(clippy::too_many_arguments)]
-async fn store_file(
-    client: &reqwest::Client,
-    target_dir: &Path,
-    index_path: &Path,
-    url: &str,
-    filename: &str,
-    exts: &[&str],
-    sha1: Option<String>,
-    size: Option<u64>,
-    source: &str,
-    project_id: &str,
-    title: &str,
-    version: &str,
-) -> Result<(), String> {
-    if !url.starts_with("https://") {
-        return Err(tr!("Rejected a download address that does not use HTTPS", "Odrzucono adres pobierania, który nie używa HTTPS"));
-    }
-    let name = safe_file_name(filename, exts)?;
-    let mut index = load_index(index_path);
-    let old: Vec<String> = index
-        .iter()
-        .filter(|(f, i)| s(&i["source"]) == source && s(&i["id"]) == project_id && **f != name)
-        .map(|(f, _)| f.clone())
-        .collect();
-    for f in old {
-        let _ = std::fs::remove_file(target_dir.join(&f));
-        let _ = std::fs::remove_file(target_dir.join(format!("{f}.disabled")));
-        index.remove(&f);
-    }
-    let _ = std::fs::remove_file(target_dir.join(format!("{name}.disabled")));
-    download(client, &Task { url: url.into(), dest: target_dir.join(&name), sha1, size }).await?;
-    index.insert(name, json!({"source": source, "id": project_id, "title": title, "version": version}));
-    save_index(index_path, &index)
 }
 
 // ------------------------------------------------------------------ wyszukiwanie
@@ -481,7 +448,12 @@ async fn modrinth_pick(client: &reqwest::Client, id: &str, loaders: &[&str], gam
         params.push(("game_versions", serde_json::to_string(&[game_version]).unwrap()));
     }
     let v = get_json(client, &format!("{MODRINTH}/project/{}/version?{}", enc(id), query(&params))).await?;
-    Ok(arr(&v).into_iter().next())
+    Ok(newest(arr(&v), |x| x["version_type"] == "release"))
+}
+
+/// Najnowsza stabilna wersja, a gdy takiej nie ma, najnowsza testowa. Lista jest od najnowszych.
+fn newest(list: Vec<Value>, stable: impl Fn(&Value) -> bool) -> Option<Value> {
+    list.iter().find(|v| stable(v)).or(list.first()).cloned()
 }
 
 async fn cf_pick(client: &reqwest::Client, id: &str, game_version: &str, loader: Option<u32>) -> Result<Option<Value>, String> {
@@ -495,7 +467,7 @@ async fn cf_pick(client: &reqwest::Client, id: &str, game_version: &str, loader:
     }
     let mut files = arr(&cf_get(client, &format!("/mods/{id}/files?{}", query(&params))).await?["data"]);
     files.sort_by(|a, b| s(&b["fileDate"]).cmp(&s(&a["fileDate"])));
-    Ok(files.into_iter().next())
+    Ok(newest(files, |f| f["releaseType"].as_u64() == Some(1)))
 }
 
 fn primary_file(version: &Value, title: &str) -> Result<Value, String> {
@@ -508,107 +480,403 @@ fn primary_file(version: &Value, title: &str) -> Result<Value, String> {
         .ok_or_else(|| tr!("“{title}” has no file to download", "„{title}” nie ma pliku do pobrania"))
 }
 
-/// Instaluje mod razem z wymaganymi zaleznosciami. Zwraca nazwy zainstalowanych modow.
-pub async fn install_mod(hit: &Hit, game_version: &str, game_dir: &Path, loader: &str) -> Result<Vec<String>, String> {
-    if mr_loaders(loader).is_empty() {
+/// Jeden plik do zainstalowania.
+#[derive(Clone, Debug)]
+struct Planned {
+    source: String,
+    id: String,
+    title: String,
+    version: String,
+    url: String,
+    filename: String,
+    sha1: Option<String>,
+    size: Option<u64>,
+    /// Wymagany przez inny mod, a nie wybrany przez gracza.
+    dep: bool,
+    /// Mod wymaga dokladnie tej wersji.
+    pinned: bool,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct Failed {
+    pub title: String,
+    pub error: String,
+}
+
+#[derive(Serialize, Default, Debug)]
+pub struct Report {
+    pub installed: Vec<String>,
+    /// Doinstalowane, bo wymagaly ich wybrane mody.
+    pub dependencies: Vec<String>,
+    pub failed: Vec<Failed>,
+    pub problems: Vec<Problem>,
+}
+
+/// Gdzie leza pliki danego rodzaju i ich indeks.
+pub struct Place {
+    pub dir: PathBuf,
+    pub index: PathBuf,
+}
+
+impl Place {
+    pub fn new(kind: &str, game_dir: &Path, world: Option<&Path>) -> Result<Place, String> {
+        Ok(match (kind, world) {
+            ("mod", _) => Place { dir: game_dir.join("mods"), index: mods_index(game_dir) },
+            ("resourcepack", _) => Place { dir: game_dir.join("resourcepacks"), index: resourcepack_index(game_dir) },
+            ("datapack", Some(w)) => Place { dir: w.join("datapacks"), index: datapack_index(w) },
+            _ => return Err(tr!("Unknown type", "Nieznany typ")),
+        })
+    }
+}
+
+fn from_modrinth(ver: &Value, id: &str, title: &str) -> Result<Planned, String> {
+    let f = primary_file(ver, title)?;
+    Ok(Planned {
+        source: "modrinth".into(),
+        id: id.into(),
+        title: title.into(),
+        version: s(&ver["version_number"]),
+        url: s(&f["url"]),
+        filename: s(&f["filename"]),
+        sha1: f["hashes"]["sha1"].as_str().map(str::to_string),
+        size: f["size"].as_u64(),
+        dep: false,
+        pinned: false,
+    })
+}
+
+fn from_curseforge(f: &Value, id: &str, title: &str) -> Result<Planned, String> {
+    let url = s(&f["downloadUrl"]);
+    if url.is_empty() {
+        return Err(tr!("The author of “{title}” does not allow downloads through third-party launchers. Download the file from the CurseForge page and put it in the folder yourself.", "Autor „{title}” nie pozwala pobierać przez zewnętrzne launchery. Pobierz plik ze strony CurseForge i wrzuć go do folderu samodzielnie."));
+    }
+    Ok(Planned {
+        source: "curseforge".into(),
+        id: id.into(),
+        title: title.into(),
+        version: s(&f["displayName"]),
+        url,
+        filename: s(&f["fileName"]),
+        sha1: cf_sha1(f),
+        size: f["fileLength"].as_u64(),
+        dep: false,
+        pinned: false,
+    })
+}
+
+/// Wlaczony plik danego projektu, wedlug indeksu i zawartosci folderu.
+fn installed_file(place: &Place, source: &str, id: &str) -> Option<(String, Value)> {
+    load_index(&place.index)
+        .into_iter()
+        .find(|(f, i)| s(&i["source"]) == source && s(&i["id"]) == id && place.dir.join(f).exists())
+}
+
+/// Instalacja wybranych rzeczy po kolei. Blad jednej nie przerywa reszty.
+pub async fn install_many(
+    hits: &[Hit],
+    kind: &str,
+    place: &Place,
+    game_version: &str,
+    loader: &str,
+    progress: impl Fn(usize, &str),
+) -> Result<Report, String> {
+    static LOCK: futures::lock::Mutex<()> = futures::lock::Mutex::new(());
+    let _one_at_a_time = LOCK.lock().await;
+    if kind == "mod" && mr_loaders(loader).is_empty() {
         return Err(tr!("This profile has no mod loader. Choose Fabric, Quilt, Forge or NeoForge.", "Ten profil nie ma loadera modów. Wybierz Fabric, Quilt, Forge albo NeoForge."));
     }
     let client = crate::net::client()?;
-    let mods_dir = game_dir.join("mods");
-    let index = mods_index(game_dir);
-    let mut names = Vec::new();
-    let mut seen = HashSet::new();
-    let mut queue = VecDeque::from([(hit.id.clone(), Some(hit.title.clone()))]);
-    let label = loader_label(loader);
-    while let Some((id, title)) = queue.pop_front() {
-        if !seen.insert(id.clone()) {
+    let mut report = Report::default();
+    let mut done: HashSet<String> = HashSet::new(); // "zrodlo:id" zainstalowane w tej turze
+    for (i, hit) in hits.iter().enumerate() {
+        progress(i, &hit.title);
+        if done.contains(&format!("{}:{}", hit.source, hit.id)) {
+            // juz doinstalowany jako wymagany przez poprzedni, moze w scisle okreslonej wersji
+            report.dependencies.retain(|t| *t != hit.title);
+            report.installed.push(hit.title.clone());
             continue;
         }
-        let result: Result<(), String> = async {
-            if hit.source == "modrinth" {
-                let title = match title {
-                    Some(t) => t,
-                    None => s(&get_json(&client, &format!("{MODRINTH}/project/{}", enc(&id))).await?["title"]),
-                };
-                let ver = modrinth_pick(&client, &id, &mr_loaders(loader), game_version)
-                    .await?
-                    .ok_or_else(|| tr!("“{title}” has no version for Minecraft {game_version} with {label}", "„{title}” nie ma wersji dla Minecraft {game_version} z {label}"))?;
-                let f = primary_file(&ver, &title)?;
-                store_file(&client, &mods_dir, &index, &s(&f["url"]), &s(&f["filename"]), &[".jar"],
-                    f["hashes"]["sha1"].as_str().map(str::to_string), f["size"].as_u64(),
-                    "modrinth", &id, &title, &s(&ver["version_number"])).await?;
-                names.push(title);
-                for dep in arr(&ver["dependencies"]) {
-                    if dep["dependency_type"] != "required" {
-                        continue;
-                    }
-                    let mut dep_id = s(&dep["project_id"]);
-                    if dep_id.is_empty() && !s(&dep["version_id"]).is_empty() {
-                        dep_id = s(&get_json(&client, &format!("{MODRINTH}/version/{}", enc(&s(&dep["version_id"])))).await?["project_id"]);
-                    }
-                    if !dep_id.is_empty() {
-                        queue.push_back((dep_id, None));
-                    }
-                }
+        let result = async {
+            let plan = if kind == "mod" {
+                plan_mod(&client, hit, place, game_version, loader, &done).await?
             } else {
-                let title = match title {
-                    Some(t) => t,
-                    None => s(&cf_get(&client, &format!("/mods/{id}")).await?["data"]["name"]),
-                };
-                let f = cf_pick(&client, &id, game_version, cf_loader(loader))
-                    .await?
-                    .ok_or_else(|| tr!("“{title}” has no version for Minecraft {game_version} with {label}", "„{title}” nie ma wersji dla Minecraft {game_version} z {label}"))?;
-                let url = s(&f["downloadUrl"]);
-                if url.is_empty() {
-                    return Err(tr!("The author of “{title}” does not allow downloads through third-party launchers. Download the file from CurseForge and put it in the mods folder.", "Autor „{title}” nie pozwala pobierać moda przez zewnętrzne launchery. Pobierz plik ze strony CurseForge i wrzuć go do folderu mods."));
-                }
-                store_file(&client, &mods_dir, &index, &url, &s(&f["fileName"]), &[".jar"], cf_sha1(&f),
-                    f["fileLength"].as_u64(), "curseforge", &id, &title, &s(&f["displayName"])).await?;
-                names.push(title);
-                for dep in arr(&f["dependencies"]) {
-                    if dep["relationType"].as_u64() == Some(3) {
-                        let dep_id = s(&dep["modId"]);
-                        if !dep_id.is_empty() {
-                            queue.push_back((dep_id, None));
-                        }
+                vec![plan_pack(&client, hit, kind, game_version).await?]
+            };
+            apply(&client, place, plan, if kind == "mod" { &[".jar"] } else { &[".zip"] }, loader, None).await
+        }
+        .await;
+        match result {
+            Ok(items) => {
+                for p in items {
+                    done.insert(format!("{}:{}", p.source, p.id));
+                    let list = if p.dep { &mut report.dependencies } else { &mut report.installed };
+                    if !list.contains(&p.title) {
+                        list.push(p.title);
                     }
                 }
             }
-            Ok(())
-        }
-        .await;
-        if let Err(e) = result {
-            return Err(if names.is_empty() { e } else { tr!("{e} (already downloaded: {})", "{e} (pobrano już: {})", names.join(", ")) });
+            Err(error) => report.failed.push(Failed { title: hit.title.clone(), error }),
         }
     }
-    Ok(names)
+    Ok(report)
 }
 
-/// Paczka zasobow albo danych: jeden plik .zip.
-pub async fn install_pack(hit: &Hit, kind: &str, game_version: &str, target_dir: &Path, index_path: &Path) -> Result<Vec<String>, String> {
-    let client = crate::net::client()?;
-    let title = hit.title.clone();
+/// Mod i wszystko, czego wymaga, a czego jeszcze nie ma w profilu. Niczego nie pobiera.
+async fn plan_mod(client: &reqwest::Client, hit: &Hit, place: &Place, game_version: &str, loader: &str, done: &HashSet<String>) -> Result<Vec<Planned>, String> {
+    let label = loader_label(loader);
+    let loaders = mr_loaders(loader);
+    let modrinth = hit.source == "modrinth";
+    let mut out: Vec<Planned> = Vec::new();
+    let mut seen = HashSet::new();
+    // (projekt, wymagana wersja, tytul wymagajacego moda)
+    let mut queue = VecDeque::from([(hit.id.clone(), None::<String>, None::<String>)]);
+    while let Some((id, want, parent)) = queue.pop_front() {
+        if !seen.insert(id.clone()) || parent.is_some() && done.contains(&format!("{}:{id}", hit.source)) {
+            continue;
+        }
+        let have = installed_file(place, &hit.source, &id);
+        if parent.is_some() && want.is_none() && have.is_some() {
+            continue;
+        }
+        let no_version = |title: &str| {
+            let base = tr!("“{title}” has no version for Minecraft {game_version} with {label}", "„{title}” nie ma wersji dla Minecraft {game_version} z {label}");
+            match &parent {
+                Some(p) => tr!("“{p}” needs another mod: {base}", "„{p}” wymaga innego moda: {base}"),
+                None => base,
+            }
+        };
+        let (mut item, deps) = if modrinth {
+            let (title, library) = if parent.is_none() {
+                (hit.title.clone(), false)
+            } else {
+                let p = get_json(client, &format!("{MODRINTH}/project/{}", enc(&id))).await?;
+                (s(&p["title"]), arr(&p["categories"]).iter().any(|c| c == "library"))
+            };
+            // biblioteki sa zgodne wstecz, wiec bierzemy najnowsze; inne mody (np. Sodium dla Iris) dokladnie w podanej wersji
+            if library && have.is_some() {
+                continue;
+            }
+            let mut exact = None;
+            if let Some(v) = want.filter(|_| !library) {
+                let v = get_json(client, &format!("{MODRINTH}/version/{}", enc(&v))).await?;
+                let fits = arr(&v["game_versions"]).iter().any(|g| g == game_version) && arr(&v["loaders"]).iter().any(|l| loaders.iter().any(|x| l == x));
+                exact = Some(v).filter(|_| fits);
+            }
+            let pinned = exact.is_some();
+            if !pinned && parent.is_some() && have.is_some() {
+                continue;
+            }
+            let ver = match exact {
+                Some(v) => v,
+                None => modrinth_pick(client, &id, &loaders, game_version).await?.ok_or_else(|| no_version(&title))?,
+            };
+            if pinned && have.as_ref().is_some_and(|(_, i)| s(&i["version"]) == s(&ver["version_number"])) {
+                continue;
+            }
+            let mut deps = Vec::new();
+            for dep in arr(&ver["dependencies"]).iter().filter(|d| d["dependency_type"] == "required") {
+                let version = dep["version_id"].as_str().map(str::to_string);
+                let mut project = s(&dep["project_id"]);
+                if let (true, Some(v)) = (project.is_empty(), &version) {
+                    project = s(&get_json(client, &format!("{MODRINTH}/version/{}", enc(v))).await?["project_id"]);
+                }
+                deps.push((project, version));
+            }
+            let mut item = from_modrinth(&ver, &id, &title)?;
+            item.pinned = pinned;
+            (item, deps)
+        } else {
+            let title = match &parent {
+                None => hit.title.clone(),
+                Some(_) => s(&cf_get(client, &format!("/mods/{id}")).await?["data"]["name"]),
+            };
+            let f = match cf_pick(client, &id, game_version, cf_loader(loader)).await? {
+                Some(f) => f,
+                None if loader == "quilt" => cf_pick(client, &id, game_version, Some(5)).await?.ok_or_else(|| no_version(&title))?,
+                None => return Err(no_version(&title)),
+            };
+            let deps = arr(&f["dependencies"]).iter().filter(|d| d["relationType"].as_u64() == Some(3)).map(|d| (s(&d["modId"]), None)).collect();
+            (from_curseforge(&f, &id, &title)?, deps)
+        };
+        item.dep = parent.is_some();
+        for (project, version) in deps {
+            if !project.is_empty() {
+                queue.push_back((project, version, Some(item.title.clone())));
+            }
+        }
+        out.push(item);
+    }
+    Ok(out)
+}
+
+async fn plan_pack(client: &reqwest::Client, hit: &Hit, kind: &str, game_version: &str) -> Result<Planned, String> {
+    let title = &hit.title;
+    let none = || tr!("“{title}” has no version for Minecraft {game_version}", "„{title}” nie ma wersji dla Minecraft {game_version}");
     if hit.source == "modrinth" {
         let loaders: &[&str] = if kind == "datapack" { &["datapack"] } else { &["minecraft"] };
-        let ver = modrinth_pick(&client, &hit.id, loaders, game_version)
-            .await?
-            .ok_or_else(|| tr!("“{title}” has no version for Minecraft {game_version}", "„{title}” nie ma wersji dla Minecraft {game_version}"))?;
-        let f = primary_file(&ver, &title)?;
-        store_file(&client, target_dir, index_path, &s(&f["url"]), &s(&f["filename"]), &[".zip"],
-            f["hashes"]["sha1"].as_str().map(str::to_string), f["size"].as_u64(),
-            "modrinth", &hit.id, &title, &s(&ver["version_number"])).await?;
+        let ver = modrinth_pick(client, &hit.id, loaders, game_version).await?.ok_or_else(none)?;
+        from_modrinth(&ver, &hit.id, title)
     } else {
-        let f = cf_pick(&client, &hit.id, game_version, None)
-            .await?
-            .ok_or_else(|| tr!("“{title}” has no version for Minecraft {game_version}", "„{title}” nie ma wersji dla Minecraft {game_version}"))?;
-        let url = s(&f["downloadUrl"]);
-        if url.is_empty() {
-            return Err(tr!("The author of “{title}” does not allow downloads through third-party launchers. Download the file from CurseForge.", "Autor „{title}” nie pozwala pobierać przez zewnętrzne launchery. Pobierz plik ze strony CurseForge."));
-        }
-        store_file(&client, target_dir, index_path, &url, &s(&f["fileName"]), &[".zip"], cf_sha1(&f),
-            f["fileLength"].as_u64(), "curseforge", &hit.id, &title, &s(&f["displayName"])).await?;
+        let f = cf_pick(client, &hit.id, game_version, None).await?.ok_or_else(none)?;
+        from_curseforge(&f, &hit.id, title)
     }
-    Ok(vec![title])
+}
+
+/// Pobiera wszystko do folderu tymczasowego, sprawdza i dopiero wtedy podmienia pliki.
+/// Gdy cokolwiek sie nie uda, profil zostaje taki, jaki byl. `must_have`: mod o tym id musi byc w pobranych.
+async fn apply(client: &reqwest::Client, place: &Place, plan: Vec<Planned>, exts: &[&str], loader: &str, must_have: Option<&str>) -> Result<Vec<Planned>, String> {
+    let staging = place.index.with_extension("tmp");
+    let _ = std::fs::remove_dir_all(&staging);
+    let result = apply_in(client, place, plan, exts, loader, must_have, &staging).await;
+    let _ = std::fs::remove_dir_all(&staging);
+    result
+}
+
+async fn apply_in(
+    client: &reqwest::Client,
+    place: &Place,
+    plan: Vec<Planned>,
+    exts: &[&str],
+    loader: &str,
+    must_have: Option<&str>,
+    staging: &Path,
+) -> Result<Vec<Planned>, String> {
+    let mods = exts.contains(&".jar");
+    let mut files = Vec::new();
+    let mut tasks = Vec::new();
+    for p in &plan {
+        if !p.url.starts_with("https://") {
+            return Err(tr!("Rejected a download address that does not use HTTPS", "Odrzucono adres pobierania, który nie używa HTTPS"));
+        }
+        let name = safe_file_name(&p.filename, exts)?;
+        tasks.push(Task { url: p.url.clone(), dest: staging.join(&name), sha1: p.sha1.clone(), size: p.size });
+        files.push(name);
+    }
+    download_all(client, tasks, 6, |_, _| {}).await?;
+    let mut infos = Vec::new();
+    for (p, name) in plan.iter().zip(&files) {
+        let file = std::fs::File::open(staging.join(name)).map_err(|e| e.to_string())?;
+        zip::ZipArchive::new(file).map_err(|_| tr!("The downloaded file of “{}” is damaged", "Pobrany plik „{}” jest uszkodzony", p.title))?;
+        infos.push(if mods { jar::info(&staging.join(name), loader).unwrap_or_default() } else { Default::default() });
+    }
+    if let Some(id) = must_have {
+        if !infos.iter().any(|j| j.provides.contains(id)) {
+            return Err(tr!("Could not find the mod “{id}”", "Nie znaleziono moda „{id}”"));
+        }
+    }
+    // te same mody pod inna nazwa pliku, np. pobrane z drugiego serwisu albo wrzucone recznie
+    let mut present: Vec<(String, Vec<String>)> = Vec::new();
+    if mods {
+        for e in std::fs::read_dir(&place.dir).into_iter().flatten().flatten() {
+            let file = e.file_name().to_string_lossy().to_string();
+            if mod_base(&file).ends_with(".jar") {
+                present.push((file, jar::info(&e.path(), loader).unwrap_or_default().ids));
+            }
+        }
+    }
+    std::fs::create_dir_all(&place.dir).map_err(|e| e.to_string())?;
+    let mut index = load_index(&place.index);
+    let mut done = Vec::new();
+    for ((p, name), info) in plan.into_iter().zip(files).zip(infos) {
+        let same_mod: Vec<&String> = present.iter().filter(|(_, ids)| ids.iter().any(|i| info.ids.contains(i))).map(|(f, _)| f).collect();
+        if p.dep && !p.pinned && same_mod.iter().any(|f| f.ends_with(".jar")) {
+            continue; // ten mod juz jest i dziala
+        }
+        let target = place.dir.join(&name);
+        // najpierw nowy plik na miejsce, dopiero potem usuwanie starych
+        std::fs::rename(staging.join(&name), &target)
+            .map_err(|e| tr!("Cannot save {}: {e}. Is the game running?", "Nie można zapisać {}: {e}. Czy gra jest włączona?", target.display()))?;
+        let mut old: Vec<String> = index.iter().filter(|(_, i)| s(&i["source"]) == p.source && s(&i["id"]) == p.id).map(|(f, _)| f.clone()).collect();
+        old.extend(same_mod.into_iter().map(|f| mod_base(f).to_string()));
+        old.push(name.clone());
+        for f in old {
+            let _ = std::fs::remove_file(place.dir.join(format!("{f}.disabled")));
+            if f != name {
+                let _ = std::fs::remove_file(place.dir.join(&f));
+            }
+            index.remove(&f);
+        }
+        index.insert(name, json!({"source": p.source, "id": p.id, "title": p.title, "version": p.version}));
+        save_index(&place.index, &index)?;
+        done.push(p);
+    }
+    Ok(done)
+}
+
+/// Czego brakuje i ktoremu plikowi.
+#[derive(Deserialize)]
+pub struct Want {
+    pub file: String,
+    pub what: String,
+}
+
+/// Doinstalowuje brakujace mody po ich wewnetrznym id. Pobrany mod jest przyjmowany tylko wtedy, gdy naprawde ma to id.
+pub async fn install_missing(wants: &[Want], place: &Place, game_version: &str, loader: &str) -> Result<Report, String> {
+    let client = crate::net::client()?;
+    let mut report = Report::default();
+    for Want { file, what: id } in wants {
+        let provided = |on: bool| {
+            std::fs::read_dir(&place.dir).into_iter().flatten().flatten().find(|e| {
+                let name = e.file_name().to_string_lossy().to_string();
+                name.ends_with(if on { ".jar" } else { ".jar.disabled" }) && jar::info(&e.path(), loader).is_some_and(|j| j.provides.contains(id))
+            })
+        };
+        if provided(true).is_some() {
+            continue; // przyszedl razem z poprzednim
+        }
+        // wylaczony mod wystarczy wlaczyc
+        let disabled = provided(false);
+        if let Some(e) = disabled {
+            let off = e.path();
+            std::fs::rename(&off, off.with_extension("")).map_err(|e| e.to_string())?;
+            report.installed.push(mod_base(&e.file_name().to_string_lossy()).to_string());
+            continue;
+        }
+        let dashed = id.replace('_', "-");
+        let known = match id.as_str() {
+            "fabric" => "fabric-api",
+            "cloth-config2" | "cloth_config" => "cloth-config",
+            "yet_another_config_lib_v3" => "yacl",
+            "kotlinforforge" => "kotlin-for-forge",
+            "architectury" => "architectury-api",
+            _ if id.starts_with("fabric-") && id.contains("-v") => "fabric-api",
+            _ => "",
+        };
+        let mut result = Err(tr!("Could not find the mod “{id}”", "Nie znaleziono moda „{id}”"));
+        // najpewniej: jeszcze raz mod, ktory tego wymaga, razem z tym, co podaje jego autor
+        let owner = load_index(&place.index).get(file).cloned().unwrap_or(Value::Null);
+        if !s(&owner["source"]).is_empty() {
+            let hit = Hit { source: s(&owner["source"]), id: s(&owner["id"]), title: s(&owner["title"]), description: String::new(), downloads: 0, author: String::new(), url: String::new(), icon: String::new() };
+            if let Ok(plan) = plan_mod(&client, &hit, place, game_version, loader, &HashSet::new()).await {
+                if plan.len() > 1 {
+                    result = apply(&client, place, plan, &[".jar"], loader, Some(id)).await;
+                }
+            }
+        }
+        let mut tried = HashSet::new();
+        for slug in [known, id.as_str(), dashed.as_str()] {
+            if result.is_ok() || slug.is_empty() || !tried.insert(slug) {
+                continue;
+            }
+            let Ok(p) = get_json(&client, &format!("{MODRINTH}/project/{}", enc(slug))).await else { continue };
+            let hit = modrinth_hit(&json!({"project_id": p["id"], "slug": p["slug"], "title": p["title"]}), "mod");
+            result = match plan_mod(&client, &hit, place, game_version, loader, &HashSet::new()).await {
+                Ok(plan) => apply(&client, place, plan, &[".jar"], loader, Some(id.as_str()).filter(|i| *i != "fabric")).await,
+                Err(e) => Err(e),
+            };
+        }
+        match result {
+            Ok(items) => report.installed.extend(items.into_iter().map(|p| p.title)),
+            Err(error) => report.failed.push(Failed { title: id.clone(), error }),
+        }
+    }
+    Ok(report)
+}
+
+/// Sprawdza wlaczone mody w profilu: braki, powtorki, uszkodzone pliki i zly loader.
+pub fn check_mods(game_dir: &Path, loader: &str, game_version: &str) -> Vec<Problem> {
+    let mods: Vec<_> = list_mods(game_dir).into_iter().map(|m| (m.file, m.title, m.enabled)).collect();
+    if mr_loaders(loader).is_empty() { vec![] } else { jar::check(&game_dir.join("mods"), &mods, loader, game_version) }
 }
 
 // ------------------------------------------------------------------ modpacki
@@ -909,16 +1177,6 @@ pub fn list_worlds(game_dir: &Path) -> Vec<String> {
     worlds.into_iter().map(|(_, n)| n).collect()
 }
 
-/// Klucze "zrodlo:id" zainstalowanych projektow (do znaczkow ✓ na liscie).
-pub fn installed_keys(game_dir: &Path, kind: &str) -> Vec<String> {
-    let path = match kind {
-        "mod" => mods_index(game_dir),
-        "resourcepack" => resourcepack_index(game_dir),
-        _ => return vec![],
-    };
-    load_index(&path).values().map(|i| format!("{}:{}", s(&i["source"]), s(&i["id"]))).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -940,6 +1198,105 @@ mod tests {
         assert!(safe_file_name("a.exe", &[".jar"]).is_err());
         assert_eq!(mod_base("a.jar.disabled"), "a.jar");
         assert_eq!(mod_base("a.jar"), "a.jar");
+    }
+
+    fn hit(source: &str, id: &str, title: &str) -> Hit {
+        serde_json::from_value(json!({"source": source, "id": id, "title": title})).unwrap()
+    }
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("zorza-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn failed_update_keeps_old_mod() {
+        let game = temp("stary");
+        let place = Place::new("mod", &game, None).unwrap();
+        std::fs::create_dir_all(&place.dir).unwrap();
+        std::fs::write(place.dir.join("stary.jar"), "x").unwrap();
+        save_index(&place.index, json!({"stary.jar": {"source": "modrinth", "id": "a"}}).as_object().unwrap()).unwrap();
+        let plan = Planned {
+            source: "modrinth".into(), id: "a".into(), title: "A".into(), version: "2".into(), url: "https://127.0.0.1:9/nowy.jar".into(),
+            filename: "nowy.jar".into(), sha1: None, size: None, dep: false, pinned: false,
+        };
+        let r = tauri::async_runtime::block_on(apply(&crate::net::client().unwrap(), &place, vec![plan], &[".jar"], "fabric", None));
+        assert!(r.is_err());
+        assert!(place.dir.join("stary.jar").exists() && !place.index.with_extension("tmp").exists());
+        assert!(installed_file(&place, "modrinth", "a").is_some());
+        std::fs::remove_dir_all(&game).unwrap();
+    }
+
+    #[test]
+    fn prefers_stable() {
+        let v = |t: &str| json!({"version_type": t});
+        let stable = |x: &Value| x["version_type"] == "release";
+        assert_eq!(newest(vec![v("beta"), v("release")], stable), Some(v("release")));
+        assert_eq!(newest(vec![v("beta"), v("alpha")], stable), Some(v("beta")));
+        assert_eq!(newest(vec![], stable), None);
+    }
+
+    /// Prawdziwe mody z internetu: cargo test -- --ignored
+    #[test]
+    #[ignore]
+    fn live_fabric() {
+        let game = temp("fabric");
+        let place = Place::new("mod", &game, None).unwrap();
+        let go = |hits: &[Hit]| tauri::async_runtime::block_on(install_many(hits, "mod", &place, "1.21.1", "fabric", |_, _| {})).unwrap();
+        let files = || list_mods(&game).into_iter().map(|m| m.title).collect::<Vec<_>>();
+        // Sodium wybrane osobno, a Iris wymaga jego konkretnej wersji
+        let r = go(&[hit("modrinth", "AANobbMI", "Sodium"), hit("modrinth", "YL57xq9U", "Iris Shaders"), hit("modrinth", "mOgUt4GM", "Mod Menu"), hit("modrinth", "nieistnieje123", "Zly")]);
+        println!("{r:?}\n{:?}", files());
+        assert_eq!(r.failed.len(), 1);
+        assert_eq!(check_mods(&game, "fabric", "1.21.1"), vec![]);
+        // ponowna instalacja niczego nie dubluje
+        let before = files();
+        go(&[hit("modrinth", "mOgUt4GM", "Mod Menu")]);
+        assert_eq!(files(), before);
+        // ten sam mod z CurseForge zastepuje wersje z Modrinth
+        if std::env::var("ZORZA_TEST_PROXY").is_ok() {
+            let r = go(&[hit("curseforge", "308702", "Mod Menu")]);
+            println!("CF {r:?}");
+            assert!(r.failed.is_empty());
+            assert_eq!(files().len(), before.len());
+            assert_eq!(check_mods(&game, "fabric", "1.21.1"), vec![]);
+        }
+        // zbyt nowe Sodium psuje Iris, a brak Sodium jest wykryty i naprawiony we wlasciwej wersji
+        let sodium = list_mods(&game).into_iter().find(|m| m.title == "Sodium").unwrap();
+        remove_mod(&game, &sodium.file).unwrap();
+        let found = check_mods(&game, "fabric", "1.21.1");
+        println!("{found:?}");
+        assert!(found.iter().any(|p| p.kind == "missing" && p.what == "sodium"));
+        let wants: Vec<Want> = found.into_iter().map(|p| Want { file: p.file, what: p.what }).collect();
+        let r = tauri::async_runtime::block_on(install_missing(&wants, &place, "1.21.1", "fabric")).unwrap();
+        println!("{r:?}\n{:?}", files());
+        assert_eq!(check_mods(&game, "fabric", "1.21.1"), vec![]);
+        println!("po zmianie wersji gry: {:?}", check_mods(&game, "fabric", "1.20.1"));
+        assert!(check_mods(&game, "fabric", "1.20.1").iter().all(|p| p.kind == "version"));
+        std::fs::remove_dir_all(&game).unwrap();
+    }
+
+    #[test]
+    #[ignore]
+    fn live_neoforge_and_packs() {
+        let game = temp("neoforge");
+        let run = |kind: &str, hits: &[Hit]| {
+            let world = game.join("saves/w");
+            let place = Place::new(kind, &game, Some(&world)).unwrap();
+            let r = tauri::async_runtime::block_on(install_many(hits, kind, &place, "1.21.1", "neoforge", |_, _| {})).unwrap();
+            println!("{kind} {r:?}");
+            assert!(r.failed.is_empty(), "{r:?}");
+            place
+        };
+        // Create i Farmer's Delight; Supplementaries wymaga Moonlight
+        run("mod", &[hit("modrinth", "LNytGWDc", "Create"), hit("modrinth", "fFEIiSDQ", "Supplementaries")]);
+        println!("{:?}", check_mods(&game, "neoforge", "1.21.1"));
+        assert_eq!(check_mods(&game, "neoforge", "1.21.1"), vec![]);
+        let p = run("resourcepack", &[hit("modrinth", "50dA9Sha", "Fresh Animations")]);
+        assert_eq!(list_packs(&p.dir, &p.index).len(), 1);
+        std::fs::remove_dir_all(&game).unwrap();
     }
 
     #[test]

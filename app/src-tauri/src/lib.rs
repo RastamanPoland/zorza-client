@@ -3,6 +3,7 @@ mod i18n;
 mod auth;
 mod content;
 mod game;
+mod jar;
 mod net;
 mod profiles;
 mod updates;
@@ -277,31 +278,99 @@ async fn project_details(hit: content::Hit) -> Result<content::Details, String> 
     content::details(&hit).await
 }
 
+/// Miejsce na pliki danego rodzaju w profilu (dla paczek danych: w wybranym swiecie).
+fn place(pid: &str, kind: &str, world: Option<&str>) -> Result<content::Place, String> {
+    let world = if kind == "datapack" { Some(world_dir(pid, world.unwrap_or_default())?) } else { None };
+    content::Place::new(kind, &checked_dir(pid)?, world.as_deref())
+}
+
+fn not_running(game_state: &GameState, pid: &str) -> Result<(), String> {
+    if game_state.busy.lock().unwrap().as_deref() == Some(pid) {
+        return Err(tr!("Close the game before changing its files.", "Zamknij grę, zanim zmienisz jej pliki."));
+    }
+    Ok(())
+}
+
+fn loader_of(p: &Value) -> String {
+    p["loader"].as_str().unwrap_or("fabric").to_string()
+}
+
+async fn problems(pid: &str) -> Result<Vec<jar::Problem>, String> {
+    let p = profile_of(pid)?;
+    let (dir, loader) = (checked_dir(pid)?, loader_of(&p));
+    // bez internetu "latest" pozostaje nieznane i zgodnosci z wersja gry nie sprawdzamy
+    let version = concrete_version(p["game_version"].as_str().unwrap_or("latest")).await.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || content::check_mods(&dir, &loader, &version)).await.map_err(|e| e.to_string())
+}
+
 #[tauri::command]
-async fn install_content(
+async fn install_many(
+    app: AppHandle,
     pid: String,
     kind: String,
-    hit: content::Hit,
+    hits: Vec<content::Hit>,
     world: Option<String>,
     game_state: State<'_, GameState>,
-) -> Result<Vec<String>, String> {
-    if game_state.busy.lock().unwrap().as_deref() == Some(pid.as_str()) {
-        return Err(tr!("Close the game before installing.", "Zamknij grę przed instalowaniem."));
-    }
-    let dir = checked_dir(&pid)?;
+) -> Result<content::Report, String> {
+    not_running(&game_state, &pid)?;
+    let place = place(&pid, &kind, world.as_deref())?;
     let p = profile_of(&pid)?;
     let version = concrete_version(p["game_version"].as_str().unwrap_or("latest")).await?;
-    match kind.as_str() {
-        "mod" => content::install_mod(&hit, &version, &dir, p["loader"].as_str().unwrap_or("fabric")).await,
-        "resourcepack" => {
-            content::install_pack(&hit, &kind, &version, &dir.join("resourcepacks"), &content::resourcepack_index(&dir)).await
-        }
-        "datapack" => {
-            let world = world_dir(&pid, world.as_deref().unwrap_or_default())?;
-            content::install_pack(&hit, &kind, &version, &world.join("datapacks"), &content::datapack_index(&world)).await
-        }
-        _ => Err(tr!("Unknown type", "Nieznany typ")),
+    let total = hits.len();
+    let mut report = content::install_many(&hits, &kind, &place, &version, &loader_of(&p), |done, title| {
+        let _ = app.emit("install-progress", (done, total, title));
+    })
+    .await?;
+    if kind == "mod" {
+        report.problems = problems(&pid).await?;
     }
+    Ok(report)
+}
+
+/// Doinstalowuje mody, ktorych brak wykrylo sprawdzanie.
+#[tauri::command]
+async fn install_missing(pid: String, wants: Vec<content::Want>, game_state: State<'_, GameState>) -> Result<content::Report, String> {
+    not_running(&game_state, &pid)?;
+    let p = profile_of(&pid)?;
+    let version = concrete_version(p["game_version"].as_str().unwrap_or("latest")).await?;
+    let mut report = content::install_missing(&wants, &place(&pid, "mod", None)?, &version, &loader_of(&p)).await?;
+    report.problems = problems(&pid).await?;
+    Ok(report)
+}
+
+#[tauri::command]
+async fn check_mods(pid: String) -> Result<Vec<jar::Problem>, String> {
+    problems(&pid).await
+}
+
+#[tauri::command]
+fn installed_items(pid: String, kind: String, world: Option<String>) -> Result<Vec<content::InstalledFile>, String> {
+    if kind == "mod" {
+        return Ok(content::list_mods(&checked_dir(&pid)?));
+    }
+    let p = place(&pid, &kind, world.as_deref())?;
+    Ok(content::list_packs(&p.dir, &p.index))
+}
+
+/// Usuwa wybrane pliki i zwraca problemy, ktore po tym zostaly (np. mod, ktory potrzebowal usunietego).
+#[tauri::command]
+async fn remove_many(
+    pid: String,
+    kind: String,
+    files: Vec<String>,
+    world: Option<String>,
+    game_state: State<'_, GameState>,
+) -> Result<Vec<jar::Problem>, String> {
+    not_running(&game_state, &pid)?;
+    let p = place(&pid, &kind, world.as_deref())?;
+    for file in &files {
+        if kind == "mod" {
+            content::remove_mod(&checked_dir(&pid)?, file)?;
+        } else {
+            content::remove_pack(&p.dir, &p.index, file)?;
+        }
+    }
+    if kind == "mod" { problems(&pid).await } else { Ok(vec![]) }
 }
 
 /// Instaluje modpack do nowego folderu profilu `pid`. Profil dopisuje okno po sukcesie.
@@ -328,12 +397,14 @@ fn installed_mods(pid: String) -> Result<Vec<content::InstalledFile>, String> {
 }
 
 #[tauri::command]
-fn toggle_mod(pid: String, file: String) -> Result<bool, String> {
+fn toggle_mod(pid: String, file: String, game_state: State<'_, GameState>) -> Result<bool, String> {
+    not_running(&game_state, &pid)?;
     content::toggle_mod(&checked_dir(&pid)?, &file)
 }
 
 #[tauri::command]
-fn remove_mod(pid: String, file: String) -> Result<(), String> {
+fn remove_mod(pid: String, file: String, game_state: State<'_, GameState>) -> Result<(), String> {
+    not_running(&game_state, &pid)?;
     content::remove_mod(&checked_dir(&pid)?, &file)
 }
 
@@ -344,7 +415,8 @@ fn installed_packs(pid: String) -> Result<Vec<content::InstalledFile>, String> {
 }
 
 #[tauri::command]
-fn remove_resourcepack(pid: String, file: String) -> Result<(), String> {
+fn remove_resourcepack(pid: String, file: String, game_state: State<'_, GameState>) -> Result<(), String> {
+    not_running(&game_state, &pid)?;
     let dir = checked_dir(&pid)?;
     content::remove_pack(&dir.join("resourcepacks"), &content::resourcepack_index(&dir), &file)
 }
@@ -352,11 +424,6 @@ fn remove_resourcepack(pid: String, file: String) -> Result<(), String> {
 #[tauri::command]
 fn list_worlds(pid: String) -> Result<Vec<String>, String> {
     Ok(content::list_worlds(&checked_dir(&pid)?))
-}
-
-#[tauri::command]
-fn installed_keys(pid: String, kind: String) -> Result<Vec<String>, String> {
-    Ok(content::installed_keys(&checked_dir(&pid)?, &kind))
 }
 
 #[tauri::command]
@@ -529,7 +596,11 @@ pub fn run() {
             stop_game,
             search_content,
             project_details,
-            install_content,
+            install_many,
+            install_missing,
+            check_mods,
+            installed_items,
+            remove_many,
             install_modpack,
             installed_mods,
             toggle_mod,
@@ -537,7 +608,6 @@ pub fn run() {
             installed_packs,
             remove_resourcepack,
             list_worlds,
-            installed_keys,
             loader_versions,
             has_curseforge,
             updates::check_update,
