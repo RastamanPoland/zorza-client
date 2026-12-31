@@ -1,7 +1,8 @@
 name: Wydanie launchera
 
 # Uruchamiane ręcznie: Actions → Wydanie launchera → Run workflow.
-# Powstaje szkic wydania. Gracze dostają aktualizację dopiero po kliknięciu „Publish release”.
+# Gdy zbudują się wszystkie trzy systemy, wydanie publikuje się samo i gracze dostają aktualizację.
+# Jeśli któryś się nie zbuduje, zostaje szkic, którego gracze nie widzą.
 on:
   workflow_dispatch:
     inputs:
@@ -99,3 +100,21 @@ jobs:
           releaseDraft: true
           updaterJsonPreferNsis: true
           args: --bundles ${{ matrix.bundles }} --config src-tauri/updater.conf.json
+
+  publish:
+    needs: release # tylko gdy zbudowały się wszystkie trzy systemy
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sprawdzenie plików i publikacja
+        run: |
+          V=$(node -p "require('./app/src-tauri/tauri.conf.json').version")
+          gh release download "v$V" --pattern latest.json --dir wydanie
+          node .github/check-release.js wydanie/latest.json "$V"
+          gh release edit "v$V" --draft=false --latest
+          echo "Opublikowano wersję $V" >> "$GITHUB_STEP_SUMMARY"

@@ -21,8 +21,8 @@ Raz, przed pierwszym wydaniem:
 Przy każdej wersji:
 
 1. Podnieś numer w `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` i `package.json`, a na początku `src/changelog.json` dopisz zmiany po angielsku i polsku. Zobaczą je gracze w launcherze i na stronie wydania.
-2. **Actions → Wydanie launchera → Run workflow**. Powstanie szkic wydania.
-3. Sprawdź instalator ze szkicu i kliknij **Publish release**. Dopiero wtedy gracze dostaną aktualizację.
+2. **Actions → Wydanie launchera → Run workflow**. Gdy zbudują się Windows, Linux i macOS, wydanie opublikuje się samo i gracze dostaną aktualizację, więc launcher przetestuj wcześniej.
+3. Jeśli któryś system się nie zbuduje, zostaje niewidoczny szkic. Uruchom nieudane części ponownie (**Re-run failed jobs**).
 
 Automatycznie aktualizują się: instalator Windows (`.exe`), AppImage i macOS. Przy pakiecie `.deb` może być potrzebne ręczne pobranie.
 
