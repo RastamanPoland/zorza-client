@@ -51,6 +51,52 @@ mod tests {
             "https://cf.example.com/cdn/edge.forgecdn.net/files/1/2/a.jar"
         );
     }
+
+    fn task(url: &str, body: &[u8]) -> super::Task {
+        super::Task { url: url.into(), dest: "x".into(), sha1: Some(super::sha1_hex(body)), size: None }
+    }
+
+    /// Serwer na jedno zapytanie; zwraca swoj adres i pierwsza linie zapytania.
+    fn one_shot(status: &'static str, body: &'static str) -> (String, std::thread::JoinHandle<String>) {
+        use std::io::{Read, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", server.local_addr().unwrap());
+        let seen = std::thread::spawn(move || {
+            let (mut c, _) = server.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = c.read(&mut buf).unwrap();
+            write!(c, "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+            String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or_default().to_string()
+        });
+        (base, seen)
+    }
+
+    #[test]
+    fn direct_first_then_proxy() {
+        let client = super::client().unwrap();
+        let run = |t: &super::Task, base: &str| {
+            tauri::async_runtime::block_on(super::fetch_via(&client, t, super::CfRoute::Proxy(base.into())))
+        };
+        // CurseForge odmawia -> posrednik
+        let (cdn, _) = one_shot("403 Forbidden", "");
+        let (proxy, seen) = one_shot("200 OK", "mod");
+        assert_eq!(run(&task(&format!("{cdn}/files/a.jar"), b"mod"), &proxy).unwrap(), b"mod");
+        assert!(seen.join().unwrap().starts_with("GET /cdn/"));
+        // CurseForge odpowiada -> posrednik (tu nieczynny) nie jest potrzebny
+        let (cdn, _) = one_shot("200 OK", "mod");
+        assert_eq!(run(&task(&format!("{cdn}/files/a.jar"), b"mod"), "http://127.0.0.1:9").unwrap(), b"mod");
+    }
+
+    /// Wymaga internetu: cargo test -- --ignored
+    #[test]
+    #[ignore]
+    fn curseforge_live() {
+        let mut t = task("https://edge.forgecdn.net/files/4712/868/jei-1.20.1-forge-15.2.0.27.jar", b"");
+        t.sha1 = None;
+        let route = super::CfRoute::Proxy("http://127.0.0.1:9".into());
+        let got = tauri::async_runtime::block_on(super::fetch_via(&super::client().unwrap(), &t, route)).unwrap();
+        assert_eq!(got.len(), 1112891);
+    }
 }
 
 pub fn sha1_hex(data: &[u8]) -> String {
@@ -83,13 +129,23 @@ fn via_proxy(base: &str, url: &str) -> String {
 }
 
 async fn fetch(client: &reqwest::Client, t: &Task) -> Result<Vec<u8>, String> {
-    // CurseForge wymaga klucza takze przy pobieraniu plikow: dokleja go posrednik albo my (wlasny klucz)
     let route = if is_curseforge_cdn(&t.url) { crate::content::cf_route() } else { CfRoute::Off };
-    let req = match route {
-        CfRoute::Proxy(base) => client.get(via_proxy(&base, &t.url)),
-        CfRoute::Key(key) => client.get(&t.url).header("x-api-key", key),
-        CfRoute::Off => client.get(&t.url),
-    };
+    fetch_via(client, t, route).await
+}
+
+/// Pliki ida prosto z CurseForge, zeby nie obciazac posrednika; on pobiera je dopiero, gdy to sie nie uda.
+async fn fetch_via(client: &reqwest::Client, t: &Task, route: CfRoute) -> Result<Vec<u8>, String> {
+    let mut req = client.get(&t.url);
+    if let CfRoute::Key(key) = &route {
+        req = req.header("x-api-key", key);
+    }
+    match (read_checked(req, t).await, route) {
+        (Err(_), CfRoute::Proxy(base)) => read_checked(client.get(via_proxy(&base, &t.url)), t).await,
+        (result, _) => result,
+    }
+}
+
+async fn read_checked(req: reqwest::RequestBuilder, t: &Task) -> Result<Vec<u8>, String> {
     let bytes = req
         .send()
         .await
