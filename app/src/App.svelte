@@ -17,7 +17,7 @@
   let progress = $state(0);
   let versions = $state(["latest"]);
   let data = $state({ selected: "default", profiles: {} });
-  let config = $state({ memory_mb: 4096, java_path: "", curseforge_api_key: "", curseforge_proxy: "", language: "en" });
+  let config = $state({ memory_mb: 4096, java_path: "", curseforge_api_key: "", curseforge_proxy: "", language: "en", check_updates: true });
 
   // gra
   let busyPid = $state(null); // profil, który się uruchamia
@@ -43,6 +43,12 @@
   let editMods = $state([]);
   let editPacks = $state([]);
   let editMsg = $state({ text: "", error: false });
+
+  // aktualizacje launchera; phase: "" | "checking" | "none" | "downloading" | "error"
+  const RELEASES = "https://github.com/RastamanPoland/zorza-client/releases/latest";
+  let update = $state(null); // { version, notes }
+  let updateCard = $state(false);
+  let updating = $state({ phase: "", percent: 0, error: "" });
 
   let selected = $derived(data.profiles[data.selected]);
   let entries = $derived(Object.entries(data.profiles));
@@ -341,6 +347,7 @@
         curseforge_api_key: config.curseforge_api_key || "",
         curseforge_proxy: config.curseforge_proxy || "",
         language: i18n.lang,
+        check_updates: config.check_updates !== false,
       },
     };
   }
@@ -402,6 +409,7 @@
       curseforge_api_key: f.curseforge_api_key.trim(),
       curseforge_proxy: f.curseforge_proxy.trim(),
       language: f.language,
+      check_updates: f.check_updates,
     };
     try {
       await invoke("save_config", { update });
@@ -466,6 +474,29 @@
     }
   }
 
+  async function checkUpdate(quiet = false) {
+    if (updating.phase === "checking" || updating.phase === "downloading") return;
+    updating = { phase: "checking", percent: 0, error: "" };
+    try {
+      update = await invoke("check_update");
+      updating.phase = update ? "" : "none";
+      updateCard = !!update;
+      if (update && !quiet) dialog = null;
+    } catch (e) {
+      updating = { phase: quiet ? "" : "error", percent: 0, error: String(e) };
+      if (quiet) addLog(String(e)); // np. brak internetu przy starcie
+    }
+  }
+
+  async function installUpdate() {
+    updating = { phase: "downloading", percent: 0, error: "" };
+    try {
+      await invoke("install_update"); // po sukcesie launcher sam się zamyka i uruchamia ponownie
+    } catch (e) {
+      updating = { phase: "error", percent: 0, error: String(e) };
+    }
+  }
+
   onMount(() => {
     const unlisteners = [
       listen("login-code", (e) => {
@@ -477,6 +508,7 @@
         const [done, total] = e.payload;
         progress = total ? done / total : 0;
       }),
+      listen("update-progress", (e) => (updating.percent = e.payload)),
       listen("game-log", (e) => addLog(e.payload)),
       listen("game-started", (e) => {
         runningPid = e.payload;
@@ -500,6 +532,7 @@
         addLog(`${t("Launcher folder", "Folder launchera")}: ${info.data_dir}`);
         setStatus(t("Ready", "Gotowe"));
         refreshModCount();
+        if (config.check_updates !== false) checkUpdate(true);
         await refreshAccounts();
         if (await invoke("has_saved_login")) login(); // ciche odświeżenie zapisanej sesji
         versions = ["latest", ...(await invoke("list_versions"))];
@@ -552,6 +585,11 @@
         </div>
       {/if}
     </div>
+    {#if update}
+      <button class="nav has-update" onclick={() => (updateCard = !updateCard)} title={t("Update available", "Dostępna aktualizacja")}>
+        <Icon name="download" /><span>{t("Update", "Nowa wersja")}</span>
+      </button>
+    {/if}
     <button class="nav" onclick={openSettings} title={t("Settings", "Ustawienia")}>
       <Icon name="settings" size={22} /><span>{t("Settings", "Ustawienia")}</span>
     </button>
@@ -775,6 +813,25 @@
   </div>
 {/if}
 
+{#if update && updateCard}
+  <div class="update-card" role="status">
+    <strong>{t("New launcher version", "Nowa wersja launchera")}: {update.version}</strong>
+    {#if update.notes}<p class="muted small notes">{update.notes}</p>{/if}
+    {#if updating.phase === "downloading"}
+      <div class="bar"><div class="fill" style:width="{updating.percent}%"></div></div>
+      <p class="muted small">{t("Downloading…", "Pobieram…")} {updating.percent}% · {t("the launcher will restart by itself", "launcher sam uruchomi się ponownie")}</p>
+    {:else}
+      {#if updating.phase === "error"}<p class="error small">{updating.error}</p>{/if}
+      {#if busy || modpackBusy}<p class="muted small">{t("Close the game or wait for the installation to finish.", "Zamknij grę albo poczekaj na koniec instalacji.")}</p>{/if}
+      <div class="row end">
+        <button onclick={() => (updateCard = false)}>{t("Later", "Później")}</button>
+        {#if updating.phase === "error"}<button onclick={() => invoke("open_url", { url: RELEASES })}>{t("Download page", "Strona pobierania")}</button>{/if}
+        <button class="primary" onclick={installUpdate} disabled={busy || modpackBusy}>{t("Update", "Aktualizuj")}</button>
+      </div>
+    {/if}
+  </div>
+{/if}
+
 {#if downloader}
   <Downloader
     pid={downloader.pid}
@@ -909,6 +966,16 @@
         <label>{t("Java path (empty = download from Mojang)", "Ścieżka do Javy (puste = pobierz od Mojangu)")} <input bind:value={dialog.form.java_path} /></label>
         <label>{t("CurseForge server (empty = built-in)", "Serwer CurseForge (puste = wbudowany)")} <input bind:value={dialog.form.curseforge_proxy} placeholder="https://" /></label>
         <label>{t("Your own CurseForge API key (used only without a server above)", "Własny klucz API CurseForge (używany tylko bez serwera powyżej)")} <input type="password" bind:value={dialog.form.curseforge_api_key} /></label>
+        <label class="check"><input type="checkbox" bind:checked={dialog.form.check_updates} /> {t("Check for launcher updates at startup", "Sprawdzaj aktualizacje launchera przy starcie")}</label>
+        <div class="update-line">
+          <button onclick={() => checkUpdate()} disabled={updating.phase === "checking" || updating.phase === "downloading"}>{t("Check now", "Sprawdź teraz")}</button>
+          <span class="muted small" class:error={updating.phase === "error"}>
+            {#if updating.phase === "checking"}{t("Checking…", "Sprawdzam…")}
+            {:else if updating.phase === "error"}{updating.error}
+            {:else if updating.phase === "none"}{t("You have the latest version", "Masz najnowszą wersję")} ({info?.version})
+            {:else}{t("Your version", "Twoja wersja")}: {info?.version}{/if}
+          </span>
+        </div>
       {/if}
       {#if dialog.error}<p class="error">{dialog.error}</p>{/if}
       <div class="row end">
@@ -1097,6 +1164,15 @@
   .code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 40px; font-weight: 800; letter-spacing: 4px; margin: 16px 0;
     user-select: text; background: var(--accent); -webkit-background-clip: text; background-clip: text; color: transparent; }
   .small { font-size: 12px; }
+  .nav.has-update { color: var(--green); }
+  .update-card { position: fixed; right: 22px; bottom: 22px; z-index: 30; width: 340px; padding: 16px; border-radius: 14px;
+    background: #111a35; border: 1px solid rgba(255, 255, 255, 0.14); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5); }
+  .update-card .notes { max-height: 110px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .update-card .bar { width: 100%; margin-top: 12px; }
+  .update-card .row { margin-top: 12px; }
+  .check { display: flex; align-items: center; gap: 8px; }
+  .check input { width: auto; margin: 0; accent-color: var(--green); }
+  .update-line { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
   .row { display: flex; gap: 8px; justify-content: center; margin-top: 20px; }
   .row.end { justify-content: flex-end; }
   .dialog .tabs { display: flex; gap: 4px; margin-bottom: 8px; }

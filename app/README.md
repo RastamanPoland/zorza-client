@@ -7,6 +7,25 @@ Obie wersje używają tego samego folderu danych (`%APPDATA%\.zorza` na Windowsi
 
 Każde wysłanie zmian w `app/` buduje launcher na GitHubie: zakładka **Actions → Zorza Client (Tauri)** → ostatnie uruchomienie → **Artifacts**.
 
+## Wydanie nowej wersji z aktualizacją
+
+Launcher przy starcie sprawdza najnowsze wydanie na GitHubie i proponuje aktualizację. Instaluje tylko pliki podpisane kluczem właściciela.
+
+Raz, przed pierwszym wydaniem:
+
+1. Utwórz klucz podpisu (w folderze `app`): `npx tauri signer generate -w <plik poza repozytorium>`.
+2. Zawartość pliku `.pub` wpisz jako `plugins.updater.pubkey` w `src-tauri/tauri.conf.json`.
+3. Na GitHubie dodaj sekrety `TAURI_SIGNING_PRIVATE_KEY` (zawartość pliku z kluczem) i `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+4. Zrób kopię klucza i hasła. Bez nich zainstalowane launchery nie przyjmą już żadnej aktualizacji.
+
+Przy każdej wersji:
+
+1. Podnieś numer w `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` i `package.json`.
+2. **Actions → Wydanie launchera → Run workflow**. Powstanie szkic wydania.
+3. Sprawdź instalator ze szkicu i kliknij **Publish release**. Dopiero wtedy gracze dostaną aktualizację.
+
+Automatycznie aktualizują się: instalator Windows (`.exe`), AppImage i macOS. Przy pakiecie `.deb` może być potrzebne ręczne pobranie.
+
 ## Kompilacja u siebie (Windows)
 
 1. Visual Studio Build Tools z „Desktop development with C++”.

@@ -16,6 +16,7 @@
     stop: "M7 7h10v10H7z",
     copy: "M9 9h11v11H9zM5 15H4V4h11v1",
     trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
+    download: "M12 4v11M7 10.5l5 5 5-5M4 20h16",
     chevron: "M7 10l5 5 5-5",
     user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0",
   };

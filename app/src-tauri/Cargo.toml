@@ -1,6 +1,6 @@
 [package]
 name = "zorza"
-version = "0.10.0"
+version = "0.11.0"
 description = "Zorza Client - launcher Minecraft: Java Edition"
 authors = ["RastamanPoland"]
 edition = "2021"
@@ -19,10 +19,14 @@ serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 dirs = "6"
 tauri-plugin-opener = "2"
+tauri-plugin-updater = "2"
 tokio = { version = "1", features = ["time"] }
 futures = "0.3"
 sha1 = "0.10"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
 
 [profile.release]
 codegen-units = 1

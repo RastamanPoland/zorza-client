@@ -1,0 +1,87 @@
+name: Wydanie launchera
+
+# Uruchamiane ręcznie: Actions → Wydanie launchera → Run workflow.
+# Powstaje szkic wydania. Gracze dostają aktualizację dopiero po kliknięciu „Publish release”.
+on:
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: "Co nowego (zobaczą to gracze w launcherze)"
+        required: false
+
+permissions:
+  contents: write
+
+concurrency: release
+
+jobs:
+  release:
+    strategy:
+      fail-fast: false
+      max-parallel: 1 # po kolei, bo wszystkie dopisują się do jednego latest.json
+      matrix:
+        include:
+          - os: windows-latest
+            bundles: nsis
+          - os: ubuntu-22.04
+            bundles: deb,appimage
+          - os: macos-latest
+            bundles: app
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sprawdzenie wersji i klucza podpisu
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          V=$(node -p "require('./app/src-tauri/tauri.conf.json').version")
+          [ "$V" = "$(node -p "require('./app/package.json').version")" ] && grep -q "^version = \"$V\"" app/src-tauri/Cargo.toml \
+            || { echo "::error::Różne numery wersji w tauri.conf.json, package.json i Cargo.toml"; exit 1; }
+          [ -n "$KEY" ] || { echo "::error::Brak sekretu TAURI_SIGNING_PRIVATE_KEY"; exit 1; }
+          [ -n "$(node -p "require('./app/src-tauri/tauri.conf.json').plugins.updater.pubkey")" ] \
+            || { echo "::error::Brak klucza publicznego w tauri.conf.json"; exit 1; }
+          if [ "$(gh release view "v$V" --json isDraft --jq .isDraft 2>/dev/null)" = "false" ]; then
+            echo "::error::Wersja $V jest już wydana. Podnieś numer wersji."; exit 1
+          fi
+
+      - name: Biblioteki systemowe (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev build-essential file
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri -> target
+
+      - name: Zależności JavaScript
+        working-directory: app
+        run: npm install
+
+      # przypięte do konkretnej wersji (v1), bo ten krok dostaje klucz podpisu
+      - uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          ZORZA_CURSEFORGE_PROXY: ${{ vars.CURSEFORGE_PROXY_URL }}
+        with:
+          projectPath: app
+          tauriScript: npx tauri
+          tagName: v__VERSION__
+          releaseName: Zorza Client __VERSION__
+          releaseBody: ${{ inputs.notes }}
+          releaseCommitish: ${{ github.sha }}
+          releaseDraft: true
+          updaterJsonPreferNsis: true
+          args: --bundles ${{ matrix.bundles }} --config src-tauri/updater.conf.json

@@ -5,6 +5,7 @@ mod content;
 mod game;
 mod net;
 mod profiles;
+mod updates;
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -501,8 +502,10 @@ pub fn run() {
     i18n::set_language(profiles::load_config()["language"].as_str().unwrap_or("en"));
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AuthState::default())
         .manage(GameState::default())
+        .manage(updates::UpdateState::default())
         .invoke_handler(tauri::generate_handler![
             app_info,
             latest_minecraft,
@@ -536,7 +539,9 @@ pub fn run() {
             list_worlds,
             installed_keys,
             loader_versions,
-            has_curseforge
+            has_curseforge,
+            updates::check_update,
+            updates::install_update
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Zorza Client");

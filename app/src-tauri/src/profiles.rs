@@ -101,6 +101,7 @@ pub fn load_config() -> Value {
         ("curseforge_api_key", json!("")),
         ("curseforge_proxy", json!("")),
         ("language", json!("en")),
+        ("check_updates", json!(true)),
     ];
     let obj = cfg.as_object_mut().unwrap();
     for (k, v) in defaults {
@@ -113,13 +114,16 @@ pub fn load_config() -> Value {
 pub fn save_config(update: &Map<String, Value>) -> Result<Value, String> {
     let mut cfg = load_config();
     let obj = cfg.as_object_mut().unwrap();
-    for key in ["memory_mb", "java_path", "curseforge_api_key", "curseforge_proxy", "language"] {
+    for key in ["memory_mb", "java_path", "curseforge_api_key", "curseforge_proxy", "language", "check_updates"] {
         if let Some(v) = update.get(key) {
             obj.insert(key.into(), v.clone());
         }
     }
     if !matches!(obj["language"].as_str(), Some("en" | "pl")) {
         obj.insert("language".into(), json!("en"));
+    }
+    if !obj["check_updates"].is_boolean() {
+        obj.insert("check_updates".into(), json!(true));
     }
     let proxy = obj["curseforge_proxy"].as_str().unwrap_or_default().trim().to_string();
     if !proxy.is_empty() && crate::content::proxy_url(&proxy).is_none() {
