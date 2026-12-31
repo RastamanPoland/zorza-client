@@ -1,4 +1,5 @@
 <script>
+  import changelog from "./changelog.json";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { onMount, untrack } from "svelte";
@@ -26,7 +27,7 @@
   let busyPid = $state(null); // profil, który się uruchamia
   let runningPid = $state(null); // profil, w którym działa gra
   let log = $state([]);
-  let view = $state("home"); // "home" | "profiles" | "console"
+  let view = $state("home"); // "home" | "profiles" | "console" | "updates"
 
   // logowanie
   let account = $state(null);
@@ -55,6 +56,14 @@
   const RELEASES = "https://github.com/RastamanPoland/zorza-client/releases/latest";
   let update = $state(null); // { version, notes }
   let updateCard = $state(false);
+  let seenVersion = $state(localStorage.getItem("seen-version")); // ostatnia wersja, której zmiany gracz widział
+
+  function openUpdates() {
+    view = "updates";
+    updateCard = false;
+    seenVersion = info?.version ?? seenVersion;
+    if (seenVersion) localStorage.setItem("seen-version", seenVersion);
+  }
   let updating = $state({ phase: "", percent: 0, error: "" });
 
   let selected = $derived(data.profiles[data.selected]);
@@ -576,7 +585,7 @@
     try {
       update = await invoke("check_update");
       updating.phase = update ? "" : "none";
-      updateCard = !!update;
+      updateCard = !!update && view !== "updates";
       if (update && !quiet) dialog = null;
     } catch (e) {
       updating = { phase: quiet ? "" : "error", percent: 0, error: String(e) };
@@ -682,11 +691,10 @@
         </div>
       {/if}
     </div>
-    {#if update}
-      <button class="nav has-update" onclick={() => (updateCard = !updateCard)} title={t("Update available", "Dostępna aktualizacja")}>
-        <Icon name="download" /><span>{t("Update", "Nowa wersja")}</span>
-      </button>
-    {/if}
+    <button class="nav" class:on={view === "updates"} class:has-update={update} onclick={openUpdates} title={t("Updates", "Aktualizacje")}>
+      <Icon name={update ? "download" : "news"} size={22} /><span>{t("Updates", "Aktualizacje")}</span>
+      {#if update || (info && seenVersion !== info.version)}<i class="new-dot"></i>{/if}
+    </button>
     <button class="nav" onclick={openSettings} title={t("Settings", "Ustawienia")}>
       <Icon name="settings" size={22} /><span>{t("Settings", "Ustawienia")}</span>
     </button>
@@ -695,7 +703,7 @@
   <div class="main">
     <header class="top">
       <div class="crumb">
-        {view === "home" ? t("Home", "Start") : view === "profiles" ? t("Profiles", "Profile") : t("Console", "Konsola")}
+        {view === "home" ? t("Home", "Start") : view === "profiles" ? t("Profiles", "Profile") : view === "updates" ? t("Updates", "Aktualizacje") : t("Console", "Konsola")}
       </div>
       <div class="spacer"></div>
       <div class="menu-wrap">
@@ -823,6 +831,32 @@
           </button>
         </div>
       </section>
+    {:else if view === "updates"}
+      <section class="updates">
+        {#if update}
+          <article class="release fresh">
+            <h2>{t("New version", "Nowa wersja")} {update.version}</h2>
+            {#if update.notes}<p class="notes">{update.notes}</p>{/if}
+            {@render updateActions(false)}
+          </article>
+        {:else}
+          <div class="update-line">
+            <button onclick={() => checkUpdate()} disabled={updating.phase === "checking"}>{t("Check for updates", "Sprawdź aktualizacje")}</button>
+            <span class="muted small" class:error={updating.phase === "error"}>
+              {#if updating.phase === "checking"}{t("Checking…", "Sprawdzam…")}
+              {:else if updating.phase === "error"}{updating.error}
+              {:else if updating.phase === "none"}{t("You have the latest version", "Masz najnowszą wersję")} ({info?.version})
+              {:else}{t("Your version", "Twoja wersja")}: {info?.version}{/if}
+            </span>
+          </div>
+        {/if}
+        {#each changelog as c (c.version)}
+          <article class="release">
+            <h2>{c.version} <small>{c.date}</small>{#if c.version === info?.version}<span class="yours">{t("your version", "Twoja wersja")}</span>{/if}</h2>
+            <ul>{#each c[i18n.lang] ?? c.en as line}<li>{line}</li>{/each}</ul>
+          </article>
+        {/each}
+      </section>
     {:else if view === "profiles"}
       <section class="profiles">
         <div class="grid">
@@ -949,22 +983,10 @@
   </div>
 {/if}
 
-{#if update && updateCard}
+{#if update && updateCard && view !== "updates"}
   <div class="update-card" role="status">
     <strong>{t("New launcher version", "Nowa wersja launchera")}: {update.version}</strong>
-    {#if update.notes}<p class="muted small notes">{update.notes}</p>{/if}
-    {#if updating.phase === "downloading"}
-      <div class="bar"><div class="fill" style:width="{updating.percent}%"></div></div>
-      <p class="muted small">{t("Downloading…", "Pobieram…")} {updating.percent}% · {t("the launcher will restart by itself", "launcher sam uruchomi się ponownie")}</p>
-    {:else}
-      {#if updating.phase === "error"}<p class="error small">{updating.error}</p>{/if}
-      {#if busy || modpackBusy}<p class="muted small">{t("Close the game or wait for the installation to finish.", "Zamknij grę albo poczekaj na koniec instalacji.")}</p>{/if}
-      <div class="row end">
-        <button onclick={() => (updateCard = false)}>{t("Later", "Później")}</button>
-        {#if updating.phase === "error"}<button onclick={() => invoke("open_url", { url: RELEASES })}>{t("Download page", "Strona pobierania")}</button>{/if}
-        <button class="primary" onclick={installUpdate} disabled={busy || modpackBusy}>{t("Update", "Aktualizuj")}</button>
-      </div>
-    {/if}
+    {@render updateActions(true)}
   </div>
 {/if}
 
@@ -978,6 +1000,24 @@
     onModpack={startModpack}
   />
 {/if}
+
+{#snippet updateActions(card)}
+  {#if updating.phase === "downloading"}
+    <div class="bar"><div class="fill" style:width="{updating.percent}%"></div></div>
+    <p class="muted small">{t("Downloading…", "Pobieram…")} {updating.percent}% · {t("the launcher will restart by itself", "launcher sam uruchomi się ponownie")}</p>
+  {:else}
+    {#if updating.phase === "error"}<p class="error small">{updating.error}</p>{/if}
+    {#if busy || modpackBusy}<p class="muted small">{t("Close the game or wait for the installation to finish.", "Zamknij grę albo poczekaj na koniec instalacji.")}</p>{/if}
+    <div class="row end">
+      {#if card}
+        <button onclick={() => (updateCard = false)}>{t("Later", "Później")}</button>
+        <button onclick={openUpdates}>{t("What's new", "Co nowego")}</button>
+      {/if}
+      {#if updating.phase === "error"}<button onclick={() => invoke("open_url", { url: RELEASES })}>{t("Download page", "Strona pobierania")}</button>{/if}
+      <button class="primary" onclick={installUpdate} disabled={busy || modpackBusy}>{t("Update", "Aktualizuj")}</button>
+    </div>
+  {/if}
+{/snippet}
 
 {#snippet loaderPicker()}
   {@const f = dialog.form}
@@ -1336,7 +1376,20 @@
   .nav.has-update { color: var(--green); }
   .update-card { position: fixed; right: 22px; bottom: 22px; z-index: 30; width: 340px; padding: 16px; border-radius: 14px;
     background: #111a35; border: 1px solid rgba(255, 255, 255, 0.14); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5); }
-  .update-card .notes { max-height: 110px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .nav { position: relative; }
+  .new-dot { position: absolute; top: 7px; right: 15px; width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
+  .updates { flex: 1; min-height: 0; overflow: auto; padding: 4px 44px 34px; display: flex; flex-direction: column; gap: 12px; }
+  .updates > * { flex-shrink: 0; width: 100%; max-width: 760px; }
+  .updates .update-line { margin: 0 0 4px; }
+  .release { padding: 16px 20px; border-radius: 14px; background: var(--glass); border: 1px solid var(--line); }
+  .release.fresh { border-color: rgba(61, 220, 151, 0.45); }
+  .release h2 { margin: 0; font-size: 18px; font-weight: 800; display: flex; align-items: baseline; gap: 10px; }
+  .release h2 small { color: var(--muted); font-size: 12px; font-weight: 500; }
+  .release .yours { font-size: 11px; font-weight: 600; color: var(--green); border: 1px solid rgba(61, 220, 151, 0.35); border-radius: 6px; padding: 1px 7px; }
+  .release ul { margin: 10px 0 0; padding-left: 18px; line-height: 1.6; font-size: 14px; }
+  .release li::marker { color: var(--green); }
+  .release .notes { margin: 10px 0 0; font-size: 14px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+  .release .bar { width: 100%; margin-top: 12px; }
   .update-card .bar { width: 100%; margin-top: 12px; }
   .update-card .row { margin-top: 12px; }
   .check { display: flex; align-items: center; gap: 8px; }

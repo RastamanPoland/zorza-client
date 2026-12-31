@@ -20,7 +20,7 @@ Raz, przed pierwszym wydaniem:
 
 Przy każdej wersji:
 
-1. Podnieś numer w `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` i `package.json`.
+1. Podnieś numer w `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` i `package.json`, a na początku `src/changelog.json` dopisz zmiany po angielsku i polsku. Zobaczą je gracze w launcherze i na stronie wydania.
 2. **Actions → Wydanie launchera → Run workflow**. Powstanie szkic wydania.
 3. Sprawdź instalator ze szkicu i kliknij **Publish release**. Dopiero wtedy gracze dostaną aktualizację.
 

@@ -1,0 +1,92 @@
+[
+  {
+    "version": "0.11.1",
+    "date": "2026-12-31",
+    "en": [
+      "Updates screen with the list of changes in every version"
+    ],
+    "pl": [
+      "Ekran „Aktualizacje” z listą zmian w każdej wersji"
+    ]
+  },
+  {
+    "version": "0.11.0",
+    "date": "2026-12-31",
+    "en": [
+      "All Minecraft versions: releases, snapshots, beta and alpha",
+      "Change a profile's Minecraft version together with its mods, with an optional backup",
+      "Pick the exact version of a mod, pack or modpack",
+      "Install several items at once with the mods they need, uninstall them and check installed mods",
+      "Only Fabric and Quilt versions that fit your Minecraft are listed",
+      "3D character with your own skin on the home screen",
+      "Offline play under your own name, after signing in once with an account that owns the game",
+      "The launcher can update itself"
+    ],
+    "pl": [
+      "Wszystkie wersje Minecrafta: wydania, wstępne, Beta i Alfa",
+      "Zmiana wersji Minecrafta w profilu razem z modami, z kopią zapasową do wyboru",
+      "Wybór konkretnej wersji moda, paczki albo modpacka",
+      "Instalowanie kilku rzeczy naraz razem z potrzebnymi modami, odinstalowywanie i sprawdzanie modów",
+      "Lista pokazuje tylko wersje Fabric i Quilt pasujące do Twojego Minecrafta",
+      "Postać 3D z Twoim skinem na ekranie startowym",
+      "Granie offline z własnym nickiem, po jednym zalogowaniu kontem z kupioną grą",
+      "Launcher potrafi sam się zaktualizować"
+    ]
+  },
+  {
+    "version": "0.10.0",
+    "date": "2026-12-30",
+    "en": [
+      "New look of the whole launcher",
+      "CurseForge works without your own key"
+    ],
+    "pl": [
+      "Nowy wygląd całego launchera",
+      "CurseForge działa bez własnego klucza"
+    ]
+  },
+  {
+    "version": "0.9.0",
+    "date": "2026-12-30",
+    "en": [
+      "Several Microsoft accounts and quick switching between them"
+    ],
+    "pl": [
+      "Kilka kont Microsoft i szybkie przełączanie między nimi"
+    ]
+  },
+  {
+    "version": "0.8.0",
+    "date": "2026-11-14",
+    "en": [
+      "English and Polish language"
+    ],
+    "pl": [
+      "Język angielski i polski"
+    ]
+  },
+  {
+    "version": "0.7.0",
+    "date": "2026-11-14",
+    "en": [
+      "Mods, modpacks, resource packs and data packs from Modrinth and CurseForge",
+      "Forge and NeoForge, and a choice of loader version"
+    ],
+    "pl": [
+      "Mody, modpacki, paczki zasobów i paczki danych z Modrinth i CurseForge",
+      "Forge i NeoForge oraz wybór wersji loadera"
+    ]
+  },
+  {
+    "version": "0.6.0",
+    "date": "2026-11-14",
+    "en": [
+      "The launcher rewritten from scratch: faster and lighter",
+      "Profiles, settings and the game console"
+    ],
+    "pl": [
+      "Launcher napisany od nowa: szybszy i lżejszy",
+      "Profile, ustawienia i konsola gry"
+    ]
+  }
+]

@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       notes:
-        description: "Co nowego (zobaczą to gracze w launcherze)"
+        description: "Co nowego (puste = lista z app/src/changelog.json)"
         required: false
 
 permissions:
@@ -44,9 +44,23 @@ jobs:
           [ -n "$KEY" ] || { echo "::error::Brak sekretu TAURI_SIGNING_PRIVATE_KEY"; exit 1; }
           [ -n "$(node -p "require('./app/src-tauri/tauri.conf.json').plugins.updater.pubkey")" ] \
             || { echo "::error::Brak klucza publicznego w tauri.conf.json"; exit 1; }
+          [ "$V" = "$(node -p "require('./app/src/changelog.json')[0].version")" ] \
+            || { echo "::error::Brak listy zmian dla $V w app/src/changelog.json"; exit 1; }
           if [ "$(gh release view "v$V" --json isDraft --jq .isDraft 2>/dev/null)" = "false" ]; then
             echo "::error::Wersja $V jest już wydana. Podnieś numer wersji."; exit 1
           fi
+
+      - name: Lista zmian
+        id: notes
+        shell: bash
+        env:
+          NOTES: ${{ inputs.notes }}
+        run: |
+          {
+            echo "text<<KONIEC_ZMIAN"
+            node -p "process.env.NOTES || require('./app/src/changelog.json')[0].en.map((x) => '- ' + x).join('\n')"
+            echo "KONIEC_ZMIAN"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Biblioteki systemowe (Linux)
         if: runner.os == 'Linux'
@@ -80,7 +94,7 @@ jobs:
           tauriScript: npx tauri
           tagName: v__VERSION__
           releaseName: Zorza Client __VERSION__
-          releaseBody: ${{ inputs.notes }}
+          releaseBody: ${{ steps.notes.outputs.text }}
           releaseCommitish: ${{ github.sha }}
           releaseDraft: true
           updaterJsonPreferNsis: true
