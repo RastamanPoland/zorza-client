@@ -14,8 +14,12 @@ const JAVA_RUNTIMES_URL: &str =
     "https://piston-meta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json";
 const FABRIC_META: &str = "https://meta.fabricmc.net/v2";
 const QUILT_META: &str = "https://meta.quiltmc.org/v3";
+/// Serwer Forge usunal czesc bibliotek starych wersji; te same pliki sa w glownym repozytorium Mavena.
+const MAVEN_CENTRAL: &str = "https://repo1.maven.org/maven2";
+const MOJANG_LIBS: &str = "https://libraries.minecraft.net";
 const FORGE_PROMOS: &str = "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json";
 const FORGE_METADATA: &str = "https://files.minecraftforge.net/net/minecraftforge/forge/maven-metadata.json";
+const FORGE_REPO: &str = "https://maven.minecraftforge.net";
 const FORGE_MAVEN: &str = "https://maven.minecraftforge.net/net/minecraftforge/forge";
 const NEOFORGE_MAVEN: &str = "https://maven.neoforged.net/releases/net/neoforged/neoforge";
 const NEOFORGE_VERSIONS: &str = "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge";
@@ -130,7 +134,7 @@ fn arr(v: &Value) -> Vec<Value> {
 }
 
 fn merge_inherited(parent: &mut Value, child: &Value) {
-    for key in ["mainClass", "javaVersion", "assetIndex", "assets"] {
+    for key in ["mainClass", "javaVersion", "assetIndex", "assets", "minecraftArguments"] {
         if !child[key].is_null() {
             parent[key] = child[key].clone();
         }
@@ -138,6 +142,9 @@ fn merge_inherited(parent: &mut Value, child: &Value) {
     let mut libraries = arr(&parent["libraries"]);
     libraries.extend(arr(&child["libraries"]));
     parent["libraries"] = Value::Array(libraries);
+    if parent["arguments"].is_null() && child["arguments"].is_null() {
+        return; // stare wersje maja jeden tekst w minecraftArguments
+    }
     for kind in ["jvm", "game"] {
         let mut list = arr(&parent["arguments"][kind]);
         list.extend(arr(&child["arguments"][kind]));
@@ -151,32 +158,44 @@ fn enc(s: &str) -> String {
         .collect()
 }
 
-pub async fn release_versions(client: &reqwest::Client) -> Result<Vec<String>, String> {
-    let manifest = get_json(client, MANIFEST_URL).await?;
-    let mut out = Vec::new();
-    for v in arr(&manifest["versions"]) {
-        if v["type"] != "release" {
-            continue;
-        }
-        let id = v["id"].as_str().unwrap_or_default();
-        let mut parts = id.split('.').map(|p| p.parse::<u32>());
-        if let (Some(Ok(major)), minor) = (parts.next(), parts.next()) {
-            let minor = minor.and_then(Result::ok).unwrap_or(0);
-            if major > 1 || (major == 1 && minor >= 19) {
-                out.push(id.to_string());
-            }
-        }
+#[derive(serde::Serialize, Clone, Debug)]
+pub struct GameVersion {
+    pub id: String,
+    /// "release" | "snapshot" | "old_beta" | "old_alpha"
+    pub kind: String,
+    /// RRRR-MM-DD
+    pub date: String,
+}
+
+/// Wszystkie wersje gry, od najnowszej.
+pub async fn game_versions(client: &reqwest::Client) -> Result<Vec<GameVersion>, String> {
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    Ok(arr(&get_json(client, MANIFEST_URL).await?["versions"])
+        .iter()
+        .map(|v| GameVersion { id: text(&v["id"]), kind: text(&v["type"]), date: text(&v["releaseTime"]).chars().take(10).collect() })
+        .collect())
+}
+
+/// "latest" i "latest-snapshot" -> prawdziwy numer wersji.
+fn concrete(manifest: &Value, version: &str) -> Result<String, String> {
+    let key = match version {
+        "latest" => "release",
+        "latest-snapshot" => "snapshot",
+        other => return Ok(other.to_string()),
+    };
+    manifest["latest"][key].as_str().map(str::to_string).ok_or_else(|| tr!("No latest version in the manifest", "Brak najnowszej wersji w manifeście"))
+}
+
+pub async fn concrete_version(client: &reqwest::Client, version: &str) -> Result<String, String> {
+    if !version.starts_with("latest") {
+        return Ok(version.to_string());
     }
-    Ok(out)
+    concrete(&get_json(client, MANIFEST_URL).await?, version)
 }
 
 async fn resolve_version(client: &reqwest::Client, cfg: &LaunchCfg, rep: &dyn Reporter) -> Result<Value, String> {
     let manifest = get_json(client, MANIFEST_URL).await?;
-    let vid = if cfg.game_version == "latest" {
-        manifest["latest"]["release"].as_str().ok_or_else(|| tr!("No latest version in the manifest", "Brak najnowszej wersji w manifeście"))?.to_string()
-    } else {
-        cfg.game_version.clone()
-    };
+    let vid = concrete(&manifest, &cfg.game_version)?;
     let entry = arr(&manifest["versions"])
         .into_iter()
         .find(|v| v["id"] == vid.as_str())
@@ -194,9 +213,6 @@ async fn resolve_version(client: &reqwest::Client, cfg: &LaunchCfg, rep: &dyn Re
     .await?;
     let text = std::fs::read_to_string(&vfile).map_err(|e| e.to_string())?;
     let mut v: Value = serde_json::from_str(&text).map_err(|e| tr!("Damaged version file: {e}", "Uszkodzony plik wersji: {e}"))?;
-    if v["arguments"].is_null() {
-        return Err(tr!("This game version is too old (1.19+ is supported)", "Ta wersja gry jest za stara (obsługiwane 1.19+)"));
-    }
     v["_id"] = json!(vid);
     v["_mc"] = json!(vid);
     match cfg.loader.as_str() {
@@ -235,6 +251,7 @@ async fn resolve_version(client: &reqwest::Client, cfg: &LaunchCfg, rep: &dyn Re
             let (version, child) = install_forge_like(client, &cfg.loader, &vid, &cfg.loader_version, &v, cfg, rep).await?;
             let child_id = child["id"].as_str().filter(|s| !s.is_empty()).unwrap_or(&vid).to_string();
             merge_inherited(&mut v, &child);
+            pick_mirrors(client, &mut v).await;
             v["_id"] = json!(child_id);
             v["_loader"] = json!([cfg.loader, version]);
         }
@@ -261,11 +278,7 @@ pub struct LoaderVersion {
 
 /// Dostepne wersje loadera dla danej wersji gry, od najnowszej.
 pub async fn loader_versions(client: &reqwest::Client, loader: &str, game_version: &str) -> Result<Vec<LoaderVersion>, String> {
-    let mc = if game_version == "latest" {
-        get_json(client, MANIFEST_URL).await?["latest"]["release"].as_str().unwrap_or_default().to_string()
-    } else {
-        game_version.to_string()
-    };
+    let mc = concrete_version(client, game_version).await?;
     let unstable = |s: &str| s.contains("beta") || s.contains("alpha") || s.contains("pre") || s.contains("rc");
     Ok(match loader {
         "fabric" | "quilt" => {
@@ -324,6 +337,82 @@ async fn forge_like_version(client: &reqwest::Client, loader: &str, mc: &str, pi
         .ok_or_else(|| tr!("NeoForge has no version for Minecraft {mc} yet", "NeoForge nie ma jeszcze wersji dla Minecraft {mc}"))
 }
 
+/// Instalatory Forge sprzed 2019 r. nie dzialaja bez okna, ale maja w srodku gotowy opis wersji i plik Forge.
+/// None = nowszy instalator.
+fn legacy_forge(installer: &Path) -> Result<Option<Value>, String> {
+    let damaged = || tr!("The Forge installer is damaged, try again", "Instalator Forge jest uszkodzony, spróbuj ponownie");
+    let Some(profile) = read_zip_json(installer, "install_profile.json") else { return Ok(None) };
+    let child = profile["versionInfo"].clone();
+    if !child.is_object() {
+        return Ok(None);
+    }
+    let (file, name) = (profile["install"]["filePath"].as_str().ok_or_else(damaged)?, profile["install"]["path"].as_str().ok_or_else(damaged)?);
+    if name.contains("..") || name.contains('\\') || name.starts_with('/') {
+        return Err(damaged());
+    }
+    let target = libs().join(maven_path(name));
+    if !target.exists() {
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(installer).map_err(|_| damaged())?).map_err(|_| damaged())?;
+        let mut data = Vec::new();
+        std::io::Read::read_to_end(&mut zip.by_name(file).map_err(|_| damaged())?, &mut data).map_err(|_| damaged())?;
+        std::fs::create_dir_all(target.parent().unwrap_or(&libs())).map_err(|e| e.to_string())?;
+        std::fs::write(&target, data).map_err(|e| e.to_string())?;
+    }
+    Ok(Some(legacy_child(child, name)))
+}
+
+fn read_zip_json(path: &Path, name: &str) -> Option<Value> {
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(path).ok()?).ok()?;
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name(name).ok()?, &mut text).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// Uzupelnia adresy bibliotek w opisie starego Forge. `name`: sam Forge, ktory juz jest na dysku.
+fn legacy_child(mut child: Value, name: &str) -> Value {
+    let mut libraries = arr(&child["libraries"]);
+    // wpisy z samymi natywnymi plikami sa juz w opisie Mojangu
+    libraries.retain(|l| l["clientreq"].as_bool() != Some(false) && l["natives"].is_null());
+    for l in &mut libraries {
+        let lib = l["name"].as_str().unwrap_or_default().to_string();
+        if lib == name || lib.starts_with("net.minecraftforge:") {
+            l["name"] = json!(name);
+            l["url"] = Value::Null; // wypakowany z instalatora
+            continue;
+        }
+        let from_forge = l["url"].as_str().is_some_and(|u| u.contains("minecraftforge"));
+        l["url"] = json!(if from_forge { FORGE_REPO } else { MOJANG_LIBS });
+        // na Maven Central te dwie biblioteki leza w innej grupie, sciezka na dysku zostaje ta sama
+        if from_forge {
+            l["_mirror"] = json!(lib.replace("org.scala-lang:scala-xml", "org.scala-lang.modules:scala-xml")
+                .replace("org.scala-lang:scala-swing", "org.scala-lang.modules:scala-swing")
+                .replace("org.scala-lang:scala-parser", "org.scala-lang.modules:scala-parser"));
+        }
+    }
+    child["libraries"] = json!(libraries);
+    child
+}
+
+/// Dla bibliotek starego Forge wybiera serwer, na ktorym plik nadal jest.
+async fn pick_mirrors(client: &reqwest::Client, v: &mut Value) {
+    let mut libraries = arr(&v["libraries"]);
+    let checks = libraries.iter().map(|l| async move {
+        let (name, mirror) = (l["name"].as_str()?, l["_mirror"].as_str()?);
+        if libs().join(maven_path(name)).exists() {
+            return None;
+        }
+        let ok = client.head(format!("{FORGE_REPO}/{}", maven_path(name))).send().await.is_ok_and(|r| r.status().is_success());
+        (!ok).then(|| format!("{MAVEN_CENTRAL}/{}", maven_path(mirror)))
+    });
+    let found = futures::future::join_all(checks).await;
+    for (l, url) in libraries.iter_mut().zip(found) {
+        if let Some(url) = url {
+            l["_url"] = json!(url);
+        }
+    }
+    v["libraries"] = json!(libraries);
+}
+
 /// Uruchamia oficjalny instalator Forge/NeoForge bez okna. Zwraca (wersja, json wersji).
 async fn install_forge_like(
     client: &reqwest::Client,
@@ -339,16 +428,35 @@ async fn install_forge_like(
     if !version.chars().all(|c| c.is_ascii_alphanumeric() || ".-+_".contains(c)) {
         return Err(tr!("Invalid {label} version: {version}", "Nieprawidłowa wersja {label}: {version}"));
     }
+    let mut universal = None;
     let url = if loader == "forge" {
-        format!("{FORGE_MAVEN}/{mc}-{version}/forge-{mc}-{version}-installer.jar")
+        // stare wydania maja w nazwie dopisek, np. 1.8.9-11.15.1.2318-1.8.9
+        let short = format!("{mc}-{version}");
+        let known = arr(&get_json(client, FORGE_METADATA).await?[mc]);
+        let full = known.iter().filter_map(Value::as_str).find(|v| *v == short || v.strip_prefix(&short).is_some_and(|x| x.starts_with('-')));
+        let full = full.unwrap_or(&short);
+        universal = Some((format!("{FORGE_MAVEN}/{full}/forge-{full}-universal.jar"), format!("net.minecraftforge:forge:{full}")));
+        format!("{FORGE_MAVEN}/{full}/forge-{full}-installer.jar")
     } else {
         format!("{NEOFORGE_MAVEN}/{version}/neoforge-{version}-installer.jar")
     };
     let installer = root_dir().join("cache").join("installers").join(url.rsplit('/').next().unwrap_or("installer.jar"));
     rep.status(&tr!("Downloading the {label} {version} installer…", "Pobieram instalator {label} {version}…"));
-    download(client, &Task { url, dest: installer.clone(), sha1: None, size: None })
-        .await
+    let got = download(client, &Task { url, dest: installer.clone(), sha1: None, size: None }).await;
+    if let (Err(_), Some((url, name))) = (&got, universal) {
+        // np. dla 1.7.10 instalatora juz nie ma, ale jest sam Forge z opisem wersji w srodku
+        let jar = libs().join(maven_path(&name));
+        if download(client, &Task { url, dest: jar.clone(), sha1: None, size: None }).await.is_ok() {
+            if let Some(child) = read_zip_json(&jar, "version.json").filter(|c| c["minecraftArguments"].is_string()) {
+                return Ok((version, legacy_child(child, &name)));
+            }
+        }
+    }
+    got
         .map_err(|e| tr!("{e}. Check that {label} {version} exists for Minecraft {mc}.", "{e}. Sprawdź, czy {label} {version} istnieje dla Minecraft {mc}."))?;
+    if let Some(child) = legacy_forge(&installer)? {
+        return Ok((version, child));
+    }
     let vid = (|| {
         let mut zip = zip::ZipArchive::new(std::fs::File::open(&installer).ok()?).ok()?;
         let mut text = String::new();
@@ -407,12 +515,24 @@ async fn install_forge_like(
 
 /// Zwraca (zadania pobierania, classpath, jary z natywnymi bibliotekami).
 fn collect_libraries(v: &Value) -> (Vec<Task>, Vec<PathBuf>, Vec<PathBuf>) {
+    let mut old_natives: Vec<(String, Task)> = Vec::new();
     let mut order: Vec<String> = Vec::new();
     let mut chosen: HashMap<String, (Option<Task>, PathBuf)> = HashMap::new();
     for lib in arr(&v["libraries"]) {
         let Some(name) = lib["name"].as_str() else { continue };
         if !rules_allow(&lib["rules"]) {
             continue;
+        }
+        // do 1.18 pliki natywne sa osobnym polem biblioteki i nie trafiaja na classpath
+        if let Some(classifier) = lib["natives"][os_name()].as_str() {
+            let classifier = classifier.replace("${arch}", if arch() == "x86" { "32" } else { "64" });
+            let d = &lib["downloads"]["classifiers"][classifier.as_str()];
+            if let Some(url) = d["url"].as_str() {
+                let path = d["path"].as_str().map(str::to_string).unwrap_or_else(|| maven_path(&format!("{name}:{classifier}")));
+                let task = Task { url: url.into(), dest: libs().join(path), sha1: d["sha1"].as_str().map(str::to_string), size: d["size"].as_u64() };
+                old_natives.retain(|(k, _)| *k != lib_key(name));
+                old_natives.push((lib_key(name), task));
+            }
         }
         let art = &lib["downloads"]["artifact"];
         let entry = if art.is_object() {
@@ -429,7 +549,7 @@ fn collect_libraries(v: &Value) -> (Vec<Task>, Vec<PathBuf>, Vec<PathBuf>) {
             let rel = maven_path(name);
             let path = libs().join(&rel);
             let task = Task {
-                url: format!("{}/{}", repo.trim_end_matches('/'), rel),
+                url: lib["_url"].as_str().map(str::to_string).unwrap_or_else(|| format!("{}/{}", repo.trim_end_matches('/'), rel)),
                 dest: path.clone(),
                 sha1: lib["sha1"].as_str().map(str::to_string),
                 size: lib["size"].as_u64(),
@@ -459,10 +579,17 @@ fn collect_libraries(v: &Value) -> (Vec<Task>, Vec<PathBuf>, Vec<PathBuf>) {
         }
         classpath.push(path);
     }
+    for (_, t) in old_natives {
+        natives.push(t.dest.clone());
+        tasks.push(t);
+    }
     (tasks, classpath, natives)
 }
 
-async fn collect_assets(client: &reqwest::Client, v: &Value) -> Result<Vec<Task>, String> {
+/// Zwraca zadania pobierania i pary (plik w magazynie, nazwa), ktore stare wersje chca miec pod zwyklymi nazwami.
+type Named = Vec<(PathBuf, String)>;
+
+async fn collect_assets(client: &reqwest::Client, v: &Value) -> Result<(Vec<Task>, Named), String> {
     let idx = &v["assetIndex"];
     let id = idx["id"].as_str().ok_or_else(|| tr!("No asset index", "Brak indeksu zasobów"))?;
     let idx_file = assets().join("indexes").join(format!("{id}.json"));
@@ -479,11 +606,16 @@ async fn collect_assets(client: &reqwest::Client, v: &Value) -> Result<Vec<Task>
     let index: Value = serde_json::from_str(&std::fs::read_to_string(&idx_file).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
     let mut tasks = Vec::new();
+    let mut named = Vec::new();
+    let by_name = index["virtual"] == true || index["map_to_resources"] == true;
     if let Some(objects) = index["objects"].as_object() {
-        for obj in objects.values() {
+        for (name, obj) in objects {
             let Some(h) = obj["hash"].as_str() else { continue };
             if h.len() < 2 {
                 continue;
+            }
+            if by_name {
+                named.push((assets().join("objects").join(&h[..2]).join(h), name.clone()));
             }
             tasks.push(Task {
                 url: format!("{RESOURCES_URL}/{}/{h}", &h[..2]),
@@ -493,7 +625,52 @@ async fn collect_assets(client: &reqwest::Client, v: &Value) -> Result<Vec<Task>
             });
         }
     }
-    Ok(tasks)
+    Ok((tasks, named))
+}
+
+/// Folder zasobow dla starych wersji: do 1.5.2 w folderze gry, dla 1.6-1.7.2 wspolny.
+fn legacy_assets(v: &Value, game_dir: &Path) -> PathBuf {
+    if v["assetIndex"]["id"] == "pre-1.6" { game_dir.join("resources") } else { assets().join("virtual").join("legacy") }
+}
+
+fn copy_named(named: &Named, dir: &Path) -> Result<(), String> {
+    for (from, name) in named {
+        let to = crate::content::safe_join(dir, name)?;
+        let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).ok();
+        if size(&to).is_some() && size(&to) == size(from) {
+            continue;
+        }
+        std::fs::create_dir_all(to.parent().unwrap_or(dir)).map_err(|e| e.to_string())?;
+        std::fs::copy(from, &to).map_err(|e| tr!("Cannot save {}: {e}", "Nie można zapisać {}: {e}", to.display()))?;
+    }
+    Ok(())
+}
+
+/// Wersje od 1.7 do 1.18 maja luke Log4Shell. Mojang podaje dla nich poprawiona konfiguracje logow;
+/// zmieniamy w niej tylko uklad wypisywania na zwykly tekst, zeby konsola launchera byla czytelna.
+async fn log_config(client: &reqwest::Client, v: &Value) -> Result<Option<String>, String> {
+    let log = &v["logging"]["client"];
+    let (Some(url), Some(id), Some(argument)) = (log["file"]["url"].as_str(), log["file"]["id"].as_str(), log["argument"].as_str()) else {
+        return Ok(None);
+    };
+    if v["releaseTime"].as_str().unwrap_or_default() >= "2021-12-10" || id.contains(['/', '\\']) || id.starts_with('.') {
+        return Ok(None);
+    }
+    let original = assets().join("log_configs").join(id);
+    let task = Task { url: url.into(), dest: original.clone(), sha1: log["file"]["sha1"].as_str().map(str::to_string), size: log["file"]["size"].as_u64() };
+    download(client, &task).await?;
+    let text = std::fs::read_to_string(&original).map_err(|e| e.to_string())?;
+    let ready = original.with_file_name(format!("zorza-{id}"));
+    std::fs::write(&ready, plain_log_layout(&text)).map_err(|e| e.to_string())?;
+    Ok(Some(argument.replace("${path}", &ready.display().to_string())))
+}
+
+fn plain_log_layout(xml: &str) -> String {
+    let layout = xml.find("<PatternLayout").and_then(|i| xml[i..].find("/>").map(|n| xml[i..i + n + 2].to_string()));
+    match layout {
+        Some(l) => xml.replace("<LegacyXMLLayout />", &l).replace("<XMLLayout />", &l),
+        None => xml.to_string(),
+    }
 }
 
 fn java_platform_key() -> Option<&'static str> {
@@ -513,13 +690,18 @@ async fn ensure_java(client: &reqwest::Client, v: &Value, cfg: &LaunchCfg, rep: 
     if !cfg.java_path.trim().is_empty() {
         return Ok(cfg.java_path.trim().to_string());
     }
-    let component = v["javaVersion"]["component"].as_str().unwrap_or("java-runtime-gamma").to_string();
-    let major = v["javaVersion"]["majorVersion"].as_u64().map(|m| m.to_string()).unwrap_or("?".into());
+    let component = v["javaVersion"]["component"].as_str().unwrap_or("jre-legacy").to_string();
+    let major = v["javaVersion"]["majorVersion"].as_u64().unwrap_or(8);
     let exe = if cfg!(windows) { "java.exe" } else { "java" };
     let Some(key) = java_platform_key() else {
         return Err(tr!("Mojang has no Java {major} for this system. Install it and enter its path in Settings.", "Mojang nie ma Javy {major} dla tego systemu. Zainstaluj ją i wpisz ścieżkę w Ustawieniach."));
     };
     let all = get_json(client, JAVA_RUNTIMES_URL).await?;
+    // Java 8 od Mojangu na ARM nie istnieje, ale system uruchomi zwykla
+    let key = match key {
+        "mac-os-arm64" | "windows-arm64" if arr(&all[key][component.as_str()]).is_empty() => if key == "mac-os-arm64" { "mac-os" } else { "windows-x64" },
+        k => k,
+    };
     let entries = arr(&all[key][component.as_str()]);
     let Some(entry) = entries.first() else {
         return Err(tr!("Mojang has no Java {major} for this system. Install it and enter its path in Settings.", "Mojang nie ma Javy {major} dla tego systemu. Zainstaluj ją i wpisz ścieżkę w Ustawieniach."));
@@ -613,6 +795,7 @@ fn build_command(
     cfg: &LaunchCfg,
     game_dir: &Path,
     natives: &Path,
+    log_arg: Option<String>,
 ) -> Vec<String> {
     let vid = v["_id"].as_str().unwrap_or_default();
     let client_jar = versions().join(vid).join(format!("{vid}.jar"));
@@ -624,6 +807,8 @@ fn build_command(
         ("auth_access_token", account.token.clone()),
         ("auth_xuid", String::new()),
         ("clientid", String::new()),
+        ("auth_session", format!("token:{}:{}", account.token, account.uuid.replace('-', ""))),
+        ("game_assets", legacy_assets(v, game_dir).display().to_string()),
         ("user_type", "msa".into()),
         ("user_properties", "{}".into()),
         ("version_name", vid.to_string()),
@@ -662,9 +847,21 @@ fn build_command(
     };
     let mut cmd = vec![java.to_string(), format!("-Xmx{}M", cfg.memory_mb)];
     cmd.extend(cfg.jvm_args.split_whitespace().map(str::to_string));
-    cmd.extend(expand(&v["arguments"]["jvm"]));
+    cmd.extend(log_arg);
+    if v["arguments"]["jvm"].is_array() {
+        cmd.extend(expand(&v["arguments"]["jvm"]));
+    } else {
+        // do 1.12 opis wersji nie podaje argumentow Javy
+        cmd.push(format!("-Djava.library.path={}", natives.display()));
+        cmd.push("-Dminecraft.launcher.brand=ZorzaClient".into());
+        cmd.push("-cp".into());
+        cmd.push(cp.join(CP_SEP));
+    }
     cmd.push(v["mainClass"].as_str().unwrap_or_default().to_string());
-    cmd.extend(expand(&v["arguments"]["game"]));
+    match v["minecraftArguments"].as_str() {
+        Some(line) if !v["arguments"]["game"].is_array() => cmd.extend(line.split_whitespace().map(|a| substitute(a, &values))),
+        _ => cmd.extend(expand(&v["arguments"]["game"])),
+    }
     cmd
 }
 
@@ -694,8 +891,41 @@ fn substitute(s: &str, values: &HashMap<&str, String>) -> String {
     out
 }
 
-/// Pobiera wszystko, co potrzebne, i zwraca komende uruchomienia (pierwszy element to Java).
-pub async fn prepare(cfg: &LaunchCfg, account: &Account, game_dir: &Path, rep: &dyn Reporter) -> Result<Vec<String>, String> {
+/// Gotowe uruchomienie gry.
+pub struct Start {
+    /// Pierwszy element to Java.
+    pub cmd: Vec<String>,
+    /// Wersje do 1.5.2 zagladaja do folderu zwyklego Minecrafta; dostaja w zamian ten, w folderze profilu.
+    pub home: Option<PathBuf>,
+}
+
+impl Start {
+    pub fn command(&self, game_dir: &Path) -> std::process::Command {
+        let mut c = std::process::Command::new(&self.cmd[0]);
+        c.args(&self.cmd[1..]).current_dir(game_dir);
+        if let Some(home) = &self.home {
+            c.env("APPDATA", home);
+        }
+        c
+    }
+}
+
+fn old_home(v: &Value, game_dir: &Path) -> Result<Option<PathBuf>, String> {
+    if v["assetIndex"]["id"] != "pre-1.6" {
+        return Ok(None);
+    }
+    let home = game_dir.join("old-home");
+    let fake = home.join(if cfg!(target_os = "macos") { "Library/Application Support/minecraft" } else { ".minecraft" });
+    std::fs::create_dir_all(&fake).map_err(|e| e.to_string())?;
+    let options = game_dir.join("options.txt"); // gra zapisuje ustawienia w profilu, ale czyta je z domowego folderu
+    if options.exists() {
+        let _ = std::fs::copy(options, fake.join("options.txt"));
+    }
+    Ok(Some(home))
+}
+
+/// Pobiera wszystko, co potrzebne, i zwraca komende uruchomienia.
+pub async fn prepare(cfg: &LaunchCfg, account: &Account, game_dir: &Path, rep: &dyn Reporter) -> Result<Start, String> {
     let client = crate::net::client()?;
     for d in [libs(), assets(), versions(), game_dir.join("mods")] {
         std::fs::create_dir_all(&d).map_err(|e| tr!("Cannot create {}: {e}", "Nie można utworzyć {}: {e}", d.display()))?;
@@ -724,15 +954,23 @@ pub async fn prepare(cfg: &LaunchCfg, account: &Account, game_dir: &Path, rep: &
     let jar = versions().join(&vid).join(format!("{vid}.jar"));
     if vid != mc && !jar.exists() {
         // jak oficjalny launcher: gra pod nazwa wersji z loaderem
+        std::fs::create_dir_all(versions().join(&vid)).map_err(|e| e.to_string())?;
         std::fs::copy(versions().join(&mc).join(format!("{mc}.jar")), &jar).map_err(|e| e.to_string())?;
     }
     rep.status(&tr!("Downloading assets…", "Pobieram zasoby…"));
-    let asset_tasks = collect_assets(&client, &v).await?;
+    let (asset_tasks, named) = collect_assets(&client, &v).await?;
     download_all(&client, asset_tasks, 16, |d, t| rep.progress(d, t)).await?;
+    copy_named(&named, &legacy_assets(&v, game_dir))?;
+    let log_arg = log_config(&client, &v).await?;
     let java = ensure_java(&client, &v, cfg, rep).await?;
     let natives_dir = versions().join(&mc).join("natives");
     extract_natives(&natives, &natives_dir)?;
-    Ok(build_command(&v, account, &java, &classpath, cfg, game_dir, &natives_dir))
+    let mut cmd = build_command(&v, account, &java, &classpath, cfg, game_dir, &natives_dir, log_arg);
+    let home = old_home(&v, game_dir)?;
+    if let Some(home) = &home {
+        cmd.insert(1, format!("-Duser.home={}", home.display()));
+    }
+    Ok(Start { cmd, home })
 }
 
 #[cfg(test)]
@@ -762,6 +1000,65 @@ mod tests {
         assert_eq!(neoforge_prefix("1.21"), "21.0.");
         assert_eq!(neoforge_prefix("26.1"), "26.1.0.");
         assert_eq!(neoforge_prefix("26.1.2"), "26.1.2.");
+    }
+
+    struct Quiet;
+    impl Reporter for Quiet {
+        fn status(&self, text: &str) {
+            println!("  {text}");
+        }
+        fn progress(&self, _: usize, _: usize) {}
+    }
+
+    /// Naprawde uruchamia gre na chwile: ZORZA_TEST_GAME="1.12.2,forge;b1.7.3,vanilla", ZORZA_DATA_DIR=folder tymczasowy.
+    #[test]
+    #[ignore]
+    fn live_game() {
+        let Ok(list) = std::env::var("ZORZA_TEST_GAME") else { return };
+        let mut bad = vec![];
+        for item in list.split(';') {
+            let (version, loader) = item.split_once(',').unwrap();
+            let cfg = LaunchCfg { game_version: version.into(), loader: loader.into(), loader_version: String::new(), memory_mb: 1536, jvm_args: String::new(), java_path: String::new() };
+            let account = Account { name: "Test".into(), uuid: "00000000000000000000000000000001".into(), token: "0".into() };
+            let dir = root_dir().join("gra").join(item.replace([',', ' '], "-"));
+            println!("== {item}");
+            let cmd = match tauri::async_runtime::block_on(prepare(&cfg, &account, &dir, &Quiet)) {
+                Ok(c) => c,
+                Err(e) => { println!("BLAD {e}"); bad.push(item.to_string()); continue; }
+            };
+            let out = dir.join("wyjscie.txt");
+            let file = std::fs::File::create(&out).unwrap();
+            let mut child = cmd.command(&dir).stdout(file.try_clone().unwrap()).stderr(file).spawn().unwrap();
+            let start = std::time::Instant::now();
+            let mut exited = None;
+            while start.elapsed().as_secs() < 25 && exited.is_none() {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                exited = child.try_wait().unwrap();
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            let text = String::from_utf8_lossy(&std::fs::read(&out).unwrap()).to_string();
+            println!("koniec przed czasem: {exited:?}, linii: {}", text.lines().count());
+            for l in text.lines().rev().take(8).collect::<Vec<_>>().into_iter().rev() {
+                println!("  | {}", l.chars().take(170).collect::<String>());
+            }
+            if exited.is_some() { bad.push(item.to_string()); }
+        }
+        assert!(bad.is_empty(), "{bad:?}");
+    }
+
+    #[test]
+    fn old_versions() {
+        let xml = "<Console><LegacyXMLLayout /></Console><File><PatternLayout pattern=\"%msg{nolookups}%n\" /></File>";
+        assert_eq!(plain_log_layout(xml).matches("nolookups").count(), 2);
+        assert!(!plain_log_layout(xml).contains("XMLLayout"));
+        let m = json!({"latest": {"release": "1.2", "snapshot": "1.3-pre1"}});
+        assert_eq!(concrete(&m, "latest-snapshot").unwrap(), "1.3-pre1");
+        assert_eq!(concrete(&m, "b1.7.3").unwrap(), "b1.7.3");
+        let v = json!({"libraries": [{"name": "o:p:1", "natives": {"windows": "natives-windows", "linux": "natives-linux", "osx": "natives-osx"}, "downloads": {"classifiers":
+            {"natives-windows": {"url": "https://x/a", "path": "a.jar"}, "natives-linux": {"url": "https://x/a", "path": "a.jar"}, "natives-osx": {"url": "https://x/a", "path": "a.jar"}}}}]});
+        let (tasks, cp, natives) = collect_libraries(&v);
+        assert_eq!((tasks.len(), cp.len(), natives.len()), (1, 0, 1));
     }
 
     #[test]

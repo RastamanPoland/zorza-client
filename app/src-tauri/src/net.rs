@@ -27,9 +27,15 @@ pub fn client() -> Result<reqwest::Client, String> {
 }
 
 pub async fn get_json(client: &reqwest::Client, url: &str) -> Result<Value, String> {
-    client
-        .get(url)
-        .send()
+    read_json(client.get(url), url).await
+}
+
+pub async fn post_json(client: &reqwest::Client, url: &str, body: &Value) -> Result<Value, String> {
+    read_json(client.post(url).json(body), url).await
+}
+
+async fn read_json(req: reqwest::RequestBuilder, url: &str) -> Result<Value, String> {
+    req.send()
         .await
         .map_err(|e| tr!("Connection error ({url}): {e}", "Błąd połączenia ({url}): {e}"))?
         .error_for_status()

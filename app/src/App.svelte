@@ -1,9 +1,12 @@
 <script>
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import Downloader from "./Downloader.svelte";
   import Icon from "./lib/Icon.svelte";
+  import Head from "./lib/Head.svelte";
+  import Player from "./lib/Player.svelte";
+  import VersionPicker from "./lib/VersionPicker.svelte";
   import { pluralMods } from "./lib/text.js";
   import { i18n, t } from "./lib/i18n.svelte.js";
 
@@ -15,7 +18,7 @@
   let info = $state(null);
   let status = $state({ text: "…", error: false });
   let progress = $state(0);
-  let versions = $state(["latest"]);
+  let versions = $state([]); // { id, kind, date }
   let data = $state({ selected: "default", profiles: {} });
   let config = $state({ memory_mb: 4096, java_path: "", curseforge_api_key: "", curseforge_proxy: "", language: "en", check_updates: true });
 
@@ -28,6 +31,7 @@
   // logowanie
   let account = $state(null);
   let accounts = $state([]); // zapisane konta: { uuid, name, active }
+  let skins = $state({}); // uuid -> { image, slim, legacy }
   let addingAccount = $state(false);
   let loggingIn = $state(false);
   let loginCode = $state(null);
@@ -71,7 +75,7 @@
   }
 
   function versionLabel(p) {
-    const v = p.game_version === "latest" ? t("latest", "najnowsza") : p.game_version;
+    const v = p.game_version === "latest" ? t("latest", "najnowsza") : p.game_version === "latest-snapshot" ? t("latest preview", "najnowsza wstępna") : p.game_version;
     return p.loader && p.loader !== "vanilla" ? `${v} · ${LOADER_NAME[p.loader]}` : v;
   }
 
@@ -90,7 +94,26 @@
     return id;
   }
 
-  const validVersion = (v) => v === "latest" || /^\d+(\.\d+){1,2}$/.test(v);
+  async function loadVersions() {
+    versions = await invoke("list_versions").catch(() => versions);
+  }
+
+  async function loadSkin(uuid) {
+    if (!uuid || skins[uuid]) return;
+    try {
+      const s = await invoke("player_skin", { uuid });
+      const img = new Image();
+      img.src = s.image;
+      await img.decode();
+      skins[uuid] = { ...s, legacy: img.naturalHeight < img.naturalWidth };
+    } catch (e) {
+      addLog(`${t("Could not load the skin", "Nie udało się wczytać skina")}: ${e}`);
+    }
+  }
+
+  $effect(() => {
+    for (const uuid of [account?.uuid, ...accounts.map((a) => a.uuid)]) untrack(() => loadSkin(uuid));
+  });
 
   async function refreshModCount() {
     const p = data.profiles[data.selected];
@@ -102,8 +125,7 @@
   $effect(() => {
     const f = dialog?.form;
     if (!f || !("loader_version" in f) || f.loader === "vanilla") return;
-    const version = (f.game_version || "").trim() || "latest";
-    if (!validVersion(version)) return;
+    const version = f.game_version || "latest";
     const key = f.loader + "@" + version;
     if (loaderVersions.key === key) return;
     loaderVersions = { key, list: [], loading: true, error: "" };
@@ -355,9 +377,8 @@
   function submitAdd() {
     const f = dialog.form;
     const name = f.name.trim().slice(0, 40);
-    const version = f.game_version.trim() || "latest";
+    const version = f.game_version || "latest";
     if (!name) return (dialog.error = t("Enter a profile name.", "Podaj nazwę profilu."));
-    if (!validVersion(version)) return (dialog.error = t("The game version must look like 1.21.1 or “latest”.", "Wersja gry musi mieć postać np. 1.21.1 albo „latest”."));
     const pid = newId(name);
     data.profiles[pid] = { name, game_version: version, loader: f.loader };
     if (f.loader !== "vanilla" && f.loader_version) data.profiles[pid].loader_version = f.loader_version;
@@ -371,10 +392,9 @@
     const f = dialog.form;
     const pid = dialog.pid;
     const name = f.name.trim().slice(0, 40);
-    const version = f.game_version.trim() || "latest";
+    const version = f.game_version || "latest";
     if (busyPid === pid || runningPid === pid) return (dialog.error = t("Close the game before changing the profile.", "Zamknij grę przed zmianą profilu."));
     if (!name) return (dialog.error = t("The profile name cannot be empty.", "Nazwa profilu nie może być pusta."));
-    if (!validVersion(version)) return (dialog.error = t("The game version must look like 1.21.1 or “latest”.", "Wersja gry musi mieć postać np. 1.21.1 albo „latest”."));
     const pin = f.loader_version.trim();
     if (pin && !/^[0-9A-Za-z.+_-]{1,60}$/.test(pin))
       return (dialog.error = t("The loader version may only contain letters, digits and . + _ -", "Wersja loadera może zawierać tylko litery, cyfry i znaki . + _ -"));
@@ -391,11 +411,64 @@
     else delete p.memory_mb;
     if (f.jvm_args.trim()) p.jvm_args = f.jvm_args.trim().slice(0, 500);
     else delete p.jvm_args;
+    const old = data.profiles[pid];
+    if (old.game_version !== version || (old.loader || "fabric") !== f.loader) return askChange(pid, p);
     data.profiles[pid] = p;
     dialog = null;
     saveProfiles();
     refreshModCount();
     setStatus(t(`Saved profile “${name}”`, `Zapisano profil „${name}”`));
+  }
+
+  // Zmiana wersji gry albo loadera: najpierw pokazujemy, co stanie się z modami i światami.
+  async function askChange(pid, p) {
+    const old = $state.snapshot(data.profiles[pid]);
+    const order = (v) => (v === "latest" ? versions.findIndex((x) => x.kind === "release") : v === "latest-snapshot" ? 0 : versions.findIndex((x) => x.id === v));
+    dialog = { kind: "change", pid, p, old, match: null, mods: 0, worlds: 0, backup: true, busy: "", report: null, error: "", older: order(p.game_version) > order(old.game_version) };
+    const d = dialog;
+    try {
+      const mods = await invoke("installed_mods", { pid });
+      d.mods = mods.filter((m) => m.enabled).length;
+      d.worlds = (await invoke("list_worlds", { pid }).catch(() => [])).length;
+      if (!mods.length && !d.worlds) return applyChange(false, false); // pusty profil, nie ma o co pytać
+      d.match = mods.length && p.loader !== "vanilla" ? await invoke("match_mods", { pid, gameVersion: p.game_version, loader: p.loader }) : { ready: [], missing: [], unknown: [] };
+    } catch (e) {
+      d.error = String(e);
+      d.match = { ready: [], missing: [], unknown: [] };
+    }
+  }
+
+  async function applyChange(withMods, backup = dialog.backup) {
+    const d = dialog;
+    if (d?.busy) return;
+    const { pid, p, old } = $state.snapshot(d);
+    d.error = "";
+    try {
+      if (backup) {
+        d.busy = t("Copying the profile…", "Kopiuję profil…");
+        // kopia zostaje przy konkretnym numerze, żeby „najnowsza” nie zmieniła jej sama
+        const number = { latest: versions.find((v) => v.kind === "release")?.id, "latest-snapshot": versions[0]?.id }[old.game_version] ?? old.game_version;
+        const name = `${old.name.slice(0, 38 - number.length)} (${number})`;
+        const dst = newId(name);
+        await invoke("copy_profile", { src: pid, dst });
+        data.profiles[dst] = { ...old, name, game_version: number };
+        d.backup = false; // przy ponownej próbie nie rób drugiej kopii
+      }
+      data.profiles[pid] = p;
+      d.busy = t("Saving…", "Zapisuję…");
+      await invoke("save_profiles", { data: $state.snapshot(data) });
+      if (withMods) {
+        d.busy = t("Changing mods…", "Zmieniam mody…");
+        d.report = await invoke("update_mods", { pid });
+      }
+      setStatus(t(`Saved profile “${p.name}”`, `Zapisano profil „${p.name}”`));
+      if (!withMods) dialog = null;
+    } catch (e) {
+      d.error = String(e);
+    } finally {
+      d.busy = "";
+      refreshModCount();
+    }
   }
 
   async function submitSettings() {
@@ -466,9 +539,10 @@
 
   function onKey(e) {
     if (e.key === "Escape") {
+      if (dialog?.busy) return;
       if (dialog) dialog = null;
       else if (menu) menu = null;
-    } else if (e.key === "Enter" && dialog && !(dialog.kind === "edit" && dialog.tab !== "version" && dialog.tab !== "settings")) {
+    } else if (e.key === "Enter" && dialog && dialog.kind !== "change" && !(dialog.kind === "edit" && dialog.tab !== "version" && dialog.tab !== "settings")) {
       e.preventDefault();
       ({ add: submitAdd, edit: submitEdit, settings: submitSettings })[dialog.kind]();
     }
@@ -509,6 +583,10 @@
         progress = total ? done / total : 0;
       }),
       listen("update-progress", (e) => (updating.percent = e.payload)),
+      listen("install-progress", (e) => {
+        const [done, total, title] = e.payload;
+        if (dialog?.kind === "change" && dialog.busy) dialog.busy = `${done + 1}/${total}: ${title}`;
+      }),
       listen("game-log", (e) => addLog(e.payload)),
       listen("game-started", (e) => {
         runningPid = e.payload;
@@ -532,10 +610,10 @@
         addLog(`${t("Launcher folder", "Folder launchera")}: ${info.data_dir}`);
         setStatus(t("Ready", "Gotowe"));
         refreshModCount();
+        loadVersions();
         if (config.check_updates !== false) checkUpdate(true);
         await refreshAccounts();
         if (await invoke("has_saved_login")) login(); // ciche odświeżenie zapisanej sesji
-        versions = ["latest", ...(await invoke("list_versions"))];
       } catch (e) {
         setStatus(String(e), true);
       }
@@ -545,10 +623,6 @@
 </script>
 
 <svelte:window onkeydown={onKey} onclick={() => (menu = null)} />
-
-<datalist id="versions">
-  {#each versions as v}<option value={v}></option>{/each}
-</datalist>
 
 <div class="app">
   <div class="sky" aria-hidden="true">
@@ -613,9 +687,7 @@
           {#if account}
             <span class="avatar empty">
               {account.name[0]}
-              {#key account.uuid}
-                <img src={`https://crafatar.com/avatars/${account.uuid}?size=48&overlay`} alt="" onerror={(e) => (e.currentTarget.hidden = true)} />
-              {/key}
+              {#if skins[account.uuid]}<Head skin={skins[account.uuid]} />{/if}
             </span>
           {:else}
             <span class="avatar empty"><Icon name="user" size={16} /></span>
@@ -633,7 +705,7 @@
                 <button class="menu-item" class:current={a.uuid === account?.uuid} onclick={() => switchAccount(a)}>
                   <span class="avatar empty mini">
                     {a.name[0]}
-                    <img src={`https://crafatar.com/avatars/${a.uuid}?size=32&overlay`} alt="" onerror={(e) => (e.currentTarget.hidden = true)} />
+                    {#if skins[a.uuid]}<Head skin={skins[a.uuid]} />{/if}
                   </span>
                   {a.name}
                 </button>
@@ -652,6 +724,9 @@
 
     {#if view === "home"}
       <section class="home">
+        {#if account && skins[account.uuid]}
+          <div class="me">{#key account.uuid}<Player skin={skins[account.uuid]} paused={runningPid !== null} />{/key}</div>
+        {/if}
         <div class="hero">
           <div class="eyebrow">MINECRAFT · JAVA EDITION</div>
           <h1 class="title">ZORZA</h1>
@@ -849,7 +924,7 @@
       {#if dialog.kind === "add"}
         <h2>{t("New profile", "Nowy profil")}</h2>
         <label>{t("Name", "Nazwa")} <input bind:value={dialog.form.name} maxlength="40" /></label>
-        <label>{t("Game version", "Wersja gry")} <input bind:value={dialog.form.game_version} list="versions" /></label>
+        <div class="lab">{t("Game version", "Wersja gry")} <VersionPicker bind:value={dialog.form.game_version} {versions} onload={loadVersions} onchange={() => (dialog.form.loader_version = "")} /></div>
         <label>{t("Mod loader", "Loader modów")}
           <select bind:value={dialog.form.loader} onchange={() => (dialog.form.loader_version = "")}>
             {#each LOADER_IDS as id}<option value={id}>{loaderLabel(id)}</option>{/each}
@@ -883,7 +958,7 @@
         </div>
         {#if dialog.tab === "version"}
           <label>{t("Name", "Nazwa")} <input bind:value={dialog.form.name} maxlength="40" /></label>
-          <label>{t("Game version (“latest” = newest)", "Wersja gry („latest” = najnowsza)")} <input bind:value={dialog.form.game_version} list="versions" /></label>
+          <div class="lab">{t("Game version", "Wersja gry")} <VersionPicker bind:value={dialog.form.game_version} {versions} onload={loadVersions} onchange={() => (dialog.form.loader_version = "")} /></div>
           <label>{t("Mod loader", "Loader modów")}
             <select bind:value={dialog.form.loader} onchange={() => (dialog.form.loader_version = "")}>
               {#each LOADER_IDS as id}<option value={id}>{loaderLabel(id)}</option>{/each}
@@ -954,6 +1029,35 @@
           </div>
         {/if}
         {#if editMsg.text}<p class="small" class:error={editMsg.error} class:okmsg={!editMsg.error}>{editMsg.text}</p>{/if}
+      {:else if dialog.kind === "change"}
+        <h2>{t("Version change", "Zmiana wersji")}</h2>
+        <p>{versionLabel(dialog.old)} <span class="muted">→</span> <b>{versionLabel(dialog.p)}</b></p>
+        {#if dialog.report}
+          {@const rep = dialog.report}
+          <div class="change">
+            {#if rep.installed.length}<p class="okmsg">{t("Changed", "Zmieniono")}: {rep.installed.join(", ")}</p>{/if}
+            {#if rep.dependencies.length}<p class="okmsg">{t("Also added, because they are required", "Dodano też, bo są wymagane")}: {rep.dependencies.join(", ")}</p>{/if}
+            {#if rep.disabled.length}<p>{t("Disabled, no version yet", "Wyłączono, brak wersji")}: {rep.disabled.join(", ")}</p>{/if}
+            {#each rep.failed as f}<p class="error"><b>{f.title}</b>: {f.error}</p>{/each}
+            {#if rep.problems.length}<p class="error">{t("Some mods may still cause trouble. Open Mods → Installed → Check mods.", "Niektóre mody mogą nadal sprawiać kłopoty. Otwórz Mody → Zainstalowane → Sprawdź mody.")} ({[...new Set(rep.problems.map((x) => x.title))].join(", ")})</p>{/if}
+          </div>
+        {:else if !dialog.match}
+          <p class="muted">{t("Checking which mods have a matching version…", "Sprawdzam, które mody mają pasującą wersję…")}</p>
+        {:else}
+          <div class="change">
+            {#if dialog.match.ready.length}<p class="okmsg">{t("Will get a matching version", "Dostaną pasującą wersję")} ({dialog.match.ready.length}): {dialog.match.ready.join(", ")}</p>{/if}
+            {#if dialog.match.missing.length}<p>{t("Have none and will be disabled", "Nie mają jej i zostaną wyłączone")} ({dialog.match.missing.length}): {dialog.match.missing.join(", ")}</p>{/if}
+            {#if dialog.match.unknown.length}<p class="muted">{t("Unknown files, check them yourself", "Nieznane pliki, sprawdź je samodzielnie")}: {dialog.match.unknown.join(", ")}</p>{/if}
+            {#if dialog.mods && dialog.p.loader === "vanilla"}<p>{t("Without a mod loader the mods will not load. Their files stay.", "Bez loadera mody się nie wczytają. Ich pliki zostaną.")}</p>{/if}
+            {#if dialog.worlds}
+              <p class:error={dialog.older}>{dialog.older
+                ? t("This is an older version. Worlds opened in a newer one may be damaged or not open at all.", "To starsza wersja. Światy otwierane w nowszej mogą się uszkodzić albo nie otworzyć.")
+                : t("After opening a world in the new version you cannot safely go back.", "Po otwarciu świata w nowej wersji nie da się bezpiecznie wrócić do starej.")}</p>
+            {/if}
+          </div>
+          <label class="check"><input type="checkbox" bind:checked={dialog.backup} disabled={!!dialog.busy} /> {t("Copy the profile first (worlds and mods)", "Najpierw zrób kopię profilu (światy i mody)")}</label>
+        {/if}
+        {#if dialog.busy}<p class="muted">{dialog.busy}</p>{/if}
       {:else}
         <h2>{t("Launcher settings", "Ustawienia launchera")}</h2>
         <label>{t("Language", "Język")}
@@ -981,6 +1085,15 @@
       <div class="row end">
         {#if dialog.kind === "edit" && (dialog.tab === "mods" || dialog.tab === "packs")}
           <button onclick={() => (dialog = null)}>{t("Close", "Zamknij")}</button>
+        {:else if dialog.kind === "change"}
+          {#if dialog.report}
+            <button class="primary" onclick={() => (dialog = null)}>{t("Done", "Gotowe")}</button>
+          {:else}
+            {@const canMatch = dialog.match && dialog.match.ready.length + dialog.match.missing.length > 0}
+            <button onclick={() => (dialog = null)} disabled={!!dialog.busy}>{t("Cancel", "Anuluj")}</button>
+            <button class:primary={!canMatch} onclick={() => applyChange(false)} disabled={!!dialog.busy || !dialog.match}>{canMatch ? t("Change version only", "Zmień tylko wersję") : t("Change version", "Zmień wersję")}</button>
+            {#if canMatch}<button class="primary" onclick={() => applyChange(true)} disabled={!!dialog.busy}>{t("Change with mods", "Zmień razem z modami")}</button>{/if}
+          {/if}
         {:else}
           <button onclick={() => (dialog = null)}>{t("Cancel", "Anuluj")}</button>
           <button class="primary" onclick={() => ({ add: submitAdd, edit: submitEdit, settings: submitSettings })[dialog.kind]()}>
@@ -1038,8 +1151,6 @@
   .account { display: flex; align-items: center; gap: 10px; padding: 6px 12px 6px 6px; border-radius: 999px;
     background: var(--glass); backdrop-filter: blur(14px); }
   .avatar { position: relative; width: 30px; height: 30px; flex: none; border-radius: 8px; overflow: hidden; font-weight: 700; }
-  .avatar img { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
-  .avatar img[hidden] { display: none; }
   .avatar.empty { display: grid; place-items: center; background: var(--panel2); color: var(--muted); }
   .avatar.mini { display: inline-grid; width: 20px; height: 20px; border-radius: 5px; vertical-align: -5px; margin-right: 6px; font-size: 11px; }
   .acc-name { font-weight: 600; }
@@ -1061,6 +1172,10 @@
   /* ---------- ekran startowy ---------- */
   .home { flex: 1; display: flex; flex-direction: column; justify-content: space-between; padding: 0 44px 34px; min-height: 0; overflow: auto; }
   .hero { margin-top: 6vh; }
+  .home { position: relative; }
+  .me { position: absolute; right: 6%; top: 2vh; --size: 1; }
+  @media (min-width: 1080px) and (min-height: 700px) { .me { right: 9%; --size: 1.45; } }
+  @media (min-width: 1700px) and (min-height: 900px) { .me { right: 12%; top: 8vh; --size: 2.1; } }
   .eyebrow { font-size: 12px; letter-spacing: 4px; color: #9fe8cf; font-weight: 600; }
   .title { margin: 6px 0 0; font-size: clamp(56px, 9vw, 104px); font-weight: 900; letter-spacing: 6px; line-height: 1;
     background: linear-gradient(180deg, #ffffff 30%, #bdf6e2 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
@@ -1155,7 +1270,7 @@
     background: rgba(12, 15, 28, 0.97); border: 1px solid var(--line); box-shadow: 0 24px 70px rgba(0, 0, 0, 0.65); }
   .dialog.center { text-align: center; width: 460px; }
   .dialog h2 { margin: 0 0 14px; font-size: 20px; font-weight: 800; }
-  label { display: block; color: var(--muted); font-size: 13px; margin: 12px 0 0; }
+  label, .lab { display: block; color: var(--muted); font-size: 13px; margin: 12px 0 0; }
   input, select { display: block; width: 100%; margin-top: 5px; padding: 9px 11px; font: inherit; color: var(--text);
     background: rgba(5, 7, 14, 0.7); border: 1px solid var(--line); border-radius: 10px; outline: none; user-select: text; }
   input:focus, select:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(61, 220, 151, 0.15); }
@@ -1188,4 +1303,6 @@
   .item-title.off { color: var(--muted); text-decoration: line-through; }
   .small-btn { padding: 4px 10px; font-size: 12px; }
   .okmsg { color: var(--green); }
+  .change { max-height: 42vh; overflow: auto; line-height: 1.45; font-size: 13px; }
+  .change p { margin: 8px 0; overflow-wrap: anywhere; }
 </style>

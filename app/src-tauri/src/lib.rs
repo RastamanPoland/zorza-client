@@ -6,13 +6,14 @@ mod game;
 mod jar;
 mod net;
 mod profiles;
+mod skin;
 mod updates;
 
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -29,6 +30,10 @@ pub(crate) fn user_agent() -> String {
 
 /// Ten sam folder co w wersji w Pythonie, zeby profile, mody i logowanie byly wspolne.
 pub fn root_dir() -> PathBuf {
+    if cfg!(test) {
+        // testy nigdy nie dotykaja danych gracza
+        return std::env::var_os("ZORZA_DATA_DIR").map_or_else(|| std::env::temp_dir().join("zorza-test"), PathBuf::from);
+    }
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
     if cfg!(target_os = "windows") {
         dirs::config_dir().unwrap_or(home).join(".zorza") // %APPDATA%\.zorza
@@ -188,8 +193,8 @@ fn save_config(update: Map<String, Value>) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn list_versions() -> Result<Vec<String>, String> {
-    game::release_versions(&net::client()?).await
+async fn list_versions() -> Result<Vec<game::GameVersion>, String> {
+    game::game_versions(&net::client()?).await
 }
 
 #[tauri::command]
@@ -237,13 +242,9 @@ fn profile_of(pid: &str) -> Result<Value, String> {
     profiles::load_profiles()["profiles"].get(pid).cloned().ok_or_else(|| tr!("No such profile", "Nie ma takiego profilu"))
 }
 
-/// "latest" -> numer najnowszego wydania.
+/// "latest" i "latest-snapshot" -> numer wersji.
 async fn concrete_version(v: &str) -> Result<String, String> {
-    if v != "latest" {
-        return Ok(v.to_string());
-    }
-    let manifest = net::get_json(&net::client()?, "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json").await?;
-    manifest["latest"]["release"].as_str().map(str::to_string).ok_or_else(|| tr!("No latest version", "Brak najnowszej wersji"))
+    game::concrete_version(&net::client()?, v).await
 }
 
 fn world_dir(pid: &str, world: &str) -> Result<PathBuf, String> {
@@ -324,6 +325,34 @@ async fn install_many(
     if kind == "mod" {
         report.problems = problems(&pid).await?;
     }
+    Ok(report)
+}
+
+#[tauri::command]
+async fn item_versions(pid: String, kind: String, hit: content::Hit) -> Result<Vec<content::ItemVersion>, String> {
+    let p = profile_of(&pid)?;
+    let version = concrete_version(p["game_version"].as_str().unwrap_or("latest")).await?;
+    content::item_versions(&hit, &kind, &version, &loader_of(&p)).await
+}
+
+/// Podglad: ktore mody profilu maja wersje dla innej wersji gry albo loadera.
+#[tauri::command]
+async fn match_mods(pid: String, game_version: String, loader: String) -> Result<content::Match, String> {
+    let version = concrete_version(&game_version).await?;
+    content::match_mods(&checked_dir(&pid)?, &version, &loader).await
+}
+
+/// Dopasowuje mody do wersji gry zapisanej w profilu.
+#[tauri::command]
+async fn update_mods(app: AppHandle, pid: String, game_state: State<'_, GameState>) -> Result<content::Report, String> {
+    not_running(&game_state, &pid)?;
+    let p = profile_of(&pid)?;
+    let version = concrete_version(p["game_version"].as_str().unwrap_or("latest")).await?;
+    let mut report = content::update_mods(&checked_dir(&pid)?, &version, &loader_of(&p), |done, total, title| {
+        let _ = app.emit("install-progress", (done, total, title));
+    })
+    .await?;
+    report.problems = problems(&pid).await?;
     Ok(report)
 }
 
@@ -515,16 +544,16 @@ async fn start_game(
     let cfg = launch_cfg(&profile, &profiles::load_config());
     let game_dir = profiles::profile_dir(pid);
     let reporter = AppReporter { app: app.clone() };
-    let cmd = game::prepare(&cfg, account, &game_dir, &reporter).await?;
+    let start = game::prepare(&cfg, account, &game_dir, &reporter).await?;
     let _ = app.emit("status", tr!("Starting the game as {}…", "Uruchamiam grę jako {}…", account.name));
-    let mut command = Command::new(&cmd[0]);
-    command.args(&cmd[1..]).current_dir(&game_dir).stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
+    let mut command = start.command(&game_dir);
+    command.stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000); // bez okna konsoli
     }
-    let mut child = command.spawn().map_err(|e| tr!("Could not start Java ({}): {e}", "Nie udało się uruchomić Javy ({}): {e}", cmd[0]))?;
+    let mut child = command.spawn().map_err(|e| tr!("Could not start Java ({}): {e}", "Nie udało się uruchomić Javy ({}): {e}", start.cmd[0]))?;
     if let Some(out) = child.stdout.take() {
         spawn_reader(app.clone(), out);
     }
@@ -598,6 +627,9 @@ pub fn run() {
             project_details,
             install_many,
             install_missing,
+            item_versions,
+            match_mods,
+            update_mods,
             check_mods,
             installed_items,
             remove_many,
@@ -610,6 +642,7 @@ pub fn run() {
             list_worlds,
             loader_versions,
             has_curseforge,
+            skin::player_skin,
             updates::check_update,
             updates::install_update
         ])
