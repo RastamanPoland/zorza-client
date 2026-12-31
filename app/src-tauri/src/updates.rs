@@ -20,7 +20,11 @@ pub struct UpdateInfo {
 
 #[tauri::command]
 pub async fn check_update(app: AppHandle, state: State<'_, UpdateState>) -> Result<Option<UpdateInfo>, String> {
-    let failed = |e: tauri_plugin_updater::Error| tr!("Could not check for updates: {e}", "Nie udało się sprawdzić aktualizacji: {e}");
+    let failed = |e: tauri_plugin_updater::Error| match e {
+        // takze wtedy, gdy na GitHubie nie ma jeszcze zadnego wydania
+        tauri_plugin_updater::Error::ReleaseNotFound => tr!("No published launcher version was found on GitHub.", "Nie znaleziono na GitHubie żadnej wydanej wersji launchera."),
+        e => tr!("Could not check for updates: {e}", "Nie udało się sprawdzić aktualizacji: {e}"),
+    };
     let updater = app.updater_builder().timeout(Duration::from_secs(20)).build().map_err(failed)?;
     let found = updater.check().await.map_err(failed)?;
     let info = found.as_ref().map(|u| UpdateInfo { version: u.version.clone(), notes: u.body.clone().unwrap_or_default() });

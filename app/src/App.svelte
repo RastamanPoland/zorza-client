@@ -1173,6 +1173,8 @@
   .check { display: flex; align-items: center; gap: 8px; }
   .check input { width: auto; margin: 0; accent-color: var(--green); }
   .update-line { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+  .update-line button { flex: none; white-space: nowrap; }
+  .update-line .error { margin: 0; }
   .row { display: flex; gap: 8px; justify-content: center; margin-top: 20px; }
   .row.end { justify-content: flex-end; }
   .dialog .tabs { display: flex; gap: 4px; margin-bottom: 8px; }
