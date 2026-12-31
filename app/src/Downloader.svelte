@@ -39,6 +39,8 @@
   let marked = $state({}); // zaznaczone do usunięcia: plik -> true
   let markedList = $derived(items.filter((i) => marked[i.file]).map((i) => i.file));
   let confirming = $state(false);
+  // pliki pozycji otwartej w opisie, jeśli jest zainstalowana
+  let currentFiles = $derived(current ? items.filter((i) => i.source === current.source && String(i.id) === String(current.id)).map((i) => i.file) : []);
   let report = $state(null); // wynik instalacji, usuwania albo sprawdzania
   let current = $state(null); // zaznaczony wynik
   let details = $state(null);
@@ -110,6 +112,7 @@
   }
 
   async function show(r) {
+    confirming = false;
     current = r;
     message = { text: "", error: false };
     detailsError = "";
@@ -415,12 +418,23 @@
           {#if kind === "datapack"}{@render worldPicker()}{/if}
           {#if message.text}<p class="msg" class:err={message.error}>{message.text}</p>{/if}
           <button class="primary install" onclick={() => install([current])} disabled={installing || (kind === "datapack" && !worlds.length)}>
-            {#if installing}{t("Installing…", "Instaluję…")}
+            {#if installing}{t("Please wait…", "Chwileczkę…")}
             {:else if kind === "modpack"}{t("Install as a new profile", "Zainstaluj jako nowy profil")}
             {:else if kind === "datapack"}{t("Add to world", "Dodaj do świata")}
             {:else if installed.has(current.source + ":" + current.id)}{t("Reinstall / update", "Zainstaluj ponownie / zaktualizuj")}
             {:else}{t("Install", "Zainstaluj")}{/if}
           </button>
+          {#if currentFiles.length}
+            {#if confirming}
+              <p class="msg err">{t(`Permanently remove “${current.title}”?`, `Usunąć na stałe „${current.title}”?`)}</p>
+              <div class="two">
+                <button onclick={() => (confirming = false)}>{t("Cancel", "Anuluj")}</button>
+                <button class="danger" onclick={() => remove(currentFiles)} disabled={installing}>{t("Yes, remove", "Tak, usuń")}</button>
+              </div>
+            {:else}
+              <button class="danger" onclick={() => (confirming = true)} disabled={installing}>{t("Uninstall", "Odinstaluj")}</button>
+            {/if}
+          {/if}
         {:else}
           <p class="muted">{t("Pick an item from the list to see its description.", "Wybierz pozycję z listy, żeby zobaczyć opis.")}</p>
           {#if kind !== "modpack"}<p class="muted">{t("Tick several items to install them at once.", "Zaznacz kilka pozycji, żeby zainstalować je naraz.")}</p>{/if}
