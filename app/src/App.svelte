@@ -44,6 +44,7 @@
   let modpackBusy = $state(false);
   let modCount = $state(0);
   let loaderVersions = $state({ key: "", list: [], loading: false, error: "" });
+  let allLoaders = $state(false); // także wersje loadera, które nie pasują do wybranej gry
   let editMods = $state([]);
   let editPacks = $state([]);
   let editMsg = $state({ text: "", error: false });
@@ -918,6 +919,33 @@
   />
 {/if}
 
+{#snippet loaderPicker()}
+  {@const f = dialog.form}
+  {@const shown = loaderVersions.list.filter((l) => allLoaders || l.fits)}
+  <label>{t("Loader version", "Wersja loadera")}
+    <select bind:value={f.loader_version} disabled={f.loader === "vanilla"}>
+      <option value="">{f.loader === "vanilla" ? "—" : t("Latest (recommended)", "Najnowsza (zalecana)")}</option>
+      {#if f.loader_version && !shown.some((l) => l.version === f.loader_version)}
+        <option value={f.loader_version}>{f.loader_version}</option>
+      {/if}
+      {#each shown as l (l.version)}
+        <option value={l.version}>{l.version}{l.stable ? "" : t(" (beta)", " (testowa)")}</option>
+      {/each}
+    </select>
+  </label>
+  {#if f.loader !== "vanilla"}
+    <p class="muted small">
+      {#if loaderVersions.loading}{t("Loading versions…", "Wczytuję listę wersji…")}
+      {:else if loaderVersions.error}{loaderVersions.error}
+      {:else if !loaderVersions.list.length}{t("This loader has no versions for this game version.", "Brak wersji tego loadera dla tej wersji gry.")}
+      {:else}{t("Versions for this Minecraft", "Wersje dla tego Minecrafta")}: {loaderVersions.list.filter((l) => l.fits).length}{/if}
+    </p>
+    {#if loaderVersions.list.some((l) => !l.fits)}
+      <label class="check"><input type="checkbox" bind:checked={allLoaders} /> {t("Show all, including old and test ones", "Pokaż wszystkie, także stare i testowe")} ({loaderVersions.list.length})</label>
+    {/if}
+  {/if}
+{/snippet}
+
 {#if dialog}
   <div class="overlay">
     <div class="dialog">
@@ -930,25 +958,7 @@
             {#each LOADER_IDS as id}<option value={id}>{loaderLabel(id)}</option>{/each}
           </select>
         </label>
-        <label>{t("Loader version", "Wersja loadera")}
-          <select bind:value={dialog.form.loader_version} disabled={dialog.form.loader === "vanilla"}>
-            <option value="">{dialog.form.loader === "vanilla" ? "—" : t("Latest (recommended)", "Najnowsza (zalecana)")}</option>
-            {#if dialog.form.loader_version && !loaderVersions.list.some((l) => l.version === dialog.form.loader_version)}
-              <option value={dialog.form.loader_version}>{dialog.form.loader_version}</option>
-            {/if}
-            {#each loaderVersions.list as l}
-              <option value={l.version}>{l.version}{l.stable ? "" : t(" (beta)", " (testowa)")}</option>
-            {/each}
-          </select>
-        </label>
-        {#if dialog.form.loader !== "vanilla"}
-          <p class="muted small">
-            {#if loaderVersions.loading}{t("Loading versions…", "Wczytuję listę wersji…")}
-            {:else if loaderVersions.error}{loaderVersions.error}
-            {:else if !loaderVersions.list.length}{t("This loader has no versions for this game version.", "Brak wersji tego loadera dla tej wersji gry.")}
-            {:else}{t("Available versions", "Dostępnych wersji")}: {loaderVersions.list.length}{/if}
-          </p>
-        {/if}
+        {@render loaderPicker()}
       {:else if dialog.kind === "edit"}
         <h2>{t("Profile", "Profil")} – {data.profiles[dialog.pid]?.name}</h2>
         <div class="tabs">
@@ -964,25 +974,7 @@
               {#each LOADER_IDS as id}<option value={id}>{loaderLabel(id)}</option>{/each}
             </select>
           </label>
-        <label>{t("Loader version", "Wersja loadera")}
-            <select bind:value={dialog.form.loader_version} disabled={dialog.form.loader === "vanilla"}>
-              <option value="">{dialog.form.loader === "vanilla" ? "—" : t("Latest (recommended)", "Najnowsza (zalecana)")}</option>
-              {#if dialog.form.loader_version && !loaderVersions.list.some((l) => l.version === dialog.form.loader_version)}
-                <option value={dialog.form.loader_version}>{dialog.form.loader_version}</option>
-              {/if}
-              {#each loaderVersions.list as l}
-                <option value={l.version}>{l.version}{l.stable ? "" : t(" (beta)", " (testowa)")}</option>
-              {/each}
-            </select>
-          </label>
-          {#if dialog.form.loader !== "vanilla"}
-            <p class="muted small">
-              {#if loaderVersions.loading}{t("Loading versions…", "Wczytuję listę wersji…")}
-              {:else if loaderVersions.error}{loaderVersions.error}
-              {:else if !loaderVersions.list.length}{t("This loader has no versions for this game version.", "Brak wersji tego loadera dla tej wersji gry.")}
-              {:else}{t("Available versions", "Dostępnych wersji")}: {loaderVersions.list.length}{/if}
-            </p>
-          {/if}
+          {@render loaderPicker()}
           {#if dialog.form.loader === "forge" || dialog.form.loader === "neoforge"}
             <p class="muted small">{t("Forge and NeoForge install on the first launch (a few minutes).", "Forge i NeoForge instalują się przy pierwszym uruchomieniu (kilka minut).")}</p>
           {/if}

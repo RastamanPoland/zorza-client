@@ -166,6 +166,14 @@ fn compare(a: &(Vec<u64>, Option<String>), b: &(Vec<u64>, Option<String>)) -> Or
     })
 }
 
+/// Porownuje dwa numery wersji; nierozpoznane uznaje za najstarsze.
+pub fn compare_versions(a: &str, b: &str) -> Ordering {
+    match (parse(a), parse(b)) {
+        (Some(a), Some(b)) => compare(&a, &b),
+        (a, b) => a.is_some().cmp(&b.is_some()),
+    }
+}
+
 /// Czy wersja spelnia warunek Fabrica, np. ">=1.2 <2", "0.6.x", "~1.21". Niezrozumialy warunek przepuszczamy.
 fn allows(range: &str, version: &str) -> bool {
     let Some(have) = parse(version) else { return true };

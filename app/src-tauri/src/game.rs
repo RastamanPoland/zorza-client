@@ -219,11 +219,12 @@ async fn resolve_version(client: &reqwest::Client, cfg: &LaunchCfg, rep: &dyn Re
         "fabric" | "quilt" => {
             let fabric = cfg.loader == "fabric";
             let (meta, label) = if fabric { (FABRIC_META, "Fabric Loader") } else { (QUILT_META, "Quilt Loader") };
-            let loaders = arr(&get_json(client, &format!("{meta}/versions/loader/{}", enc(&vid))).await?);
+            let mut loaders = arr(&get_json(client, &format!("{meta}/versions/loader/{}", enc(&vid))).await?);
             if loaders.is_empty() {
                 return Err(tr!("{label} does not support {vid} yet. Choose an older game version or another loader.", "{label} nie wspiera jeszcze wersji {vid}. Wybierz starszą wersję gry albo inny loader."));
             }
             let version_of = |l: &Value| l["loader"]["version"].as_str().unwrap_or_default().to_string();
+            loaders.sort_by(|a, b| crate::jar::compare_versions(&version_of(b), &version_of(a))); // Quilt nie podaje ich po kolei
             let pinned = loaders.iter().find(|l| !cfg.loader_version.is_empty() && version_of(l) == cfg.loader_version);
             if !cfg.loader_version.is_empty() && pinned.is_none() {
                 rep.status(&tr!("{label} {} does not match {vid}, using the latest", "{label} {} nie pasuje do wersji {vid}, używam najnowszego", cfg.loader_version));
@@ -274,6 +275,51 @@ fn neoforge_prefix(mc: &str) -> String {
 pub struct LoaderVersion {
     pub version: String,
     pub stable: bool,
+    /// Warta pokazania dla tej wersji gry; reszta jest na liscie po rozwinieciu.
+    pub fits: bool,
+}
+
+/// Fabric i Quilt podaja te same wersje loadera dla kazdej wersji gry. Najstarsza dzialajaca wynika
+/// z wymagan najnowszego Fabric API (dla Quilt: Quilted Fabric API) dla danej gry.
+async fn oldest_loader(client: &reqwest::Client, loader: &str, mc: &str) -> Option<String> {
+    let (project, file, id) = if loader == "fabric" { ("P7dR8mSH", "fabric.mod.json", "fabricloader") } else { ("qvIfYCYJ", "quilt.mod.json", "quilt_loader") };
+    let cache = root_dir().join("cache").join("loader-min").join(format!("{loader}-{}.txt", enc(mc)));
+    let fresh = std::fs::metadata(&cache).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a.as_secs() < 7 * 24 * 3600);
+    if fresh {
+        return std::fs::read_to_string(&cache).ok();
+    }
+    let url = format!(
+        "https://api.modrinth.com/v2/project/{project}/version?loaders={}&game_versions={}",
+        enc(&format!("[\"{loader}\"]")),
+        enc(&json!([mc]).to_string())
+    );
+    let list = get_json(client, &url).await.ok()?;
+    let f = arr(&list[0]["files"]).into_iter().next()?;
+    let jar = cache.with_extension("jar");
+    let task = Task { url: f["url"].as_str()?.to_string(), dest: jar.clone(), sha1: f["hashes"]["sha1"].as_str().map(str::to_string), size: f["size"].as_u64() };
+    download(client, &task).await.ok()?;
+    let meta = read_zip_json(&jar, file);
+    let _ = std::fs::remove_file(&jar);
+    let meta = meta?;
+    let range = if loader == "fabric" {
+        meta["depends"][id].as_str().map(str::to_string)
+    } else {
+        arr(&meta["quilt_loader"]["depends"]).iter().find(|d| d["id"] == id).and_then(|d| d["versions"].as_str().map(str::to_string))
+    }?;
+    let min = range.split_whitespace().next()?.strip_prefix(">=")?.to_string();
+    let _ = std::fs::write(&cache, &min);
+    Some(min)
+}
+
+/// Zaznacza wersje pasujace do gry. Bez znanej granicy albo przy dlugiej liscie zostaje najnowsza z kazdej linii (0.16, 0.15…).
+fn mark_fitting(list: &mut [LoaderVersion], min: Option<&str>) {
+    let ok = |v: &LoaderVersion| v.stable && min.is_none_or(|m| crate::jar::compare_versions(&v.version, m).is_ge());
+    let short = min.is_some() && list.iter().filter(|v| ok(v)).count() <= 30;
+    let mut lines = std::collections::HashSet::new();
+    for v in list.iter_mut() {
+        let line = v.version.split('.').take(2).collect::<Vec<_>>().join(".");
+        v.fits = ok(v) && (short || lines.insert(line));
+    }
 }
 
 /// Dostepne wersje loadera dla danej wersji gry, od najnowszej.
@@ -283,21 +329,25 @@ pub async fn loader_versions(client: &reqwest::Client, loader: &str, game_versio
     Ok(match loader {
         "fabric" | "quilt" => {
             let meta = if loader == "fabric" { FABRIC_META } else { QUILT_META };
-            arr(&get_json(client, &format!("{meta}/versions/loader/{}", enc(&mc))).await?)
+            let url = format!("{meta}/versions/loader/{}", enc(&mc));
+            let (all, min) = futures::join!(get_json(client, &url), oldest_loader(client, loader, &mc));
+            let mut list: Vec<LoaderVersion> = arr(&all?)
                 .iter()
                 .map(|l| {
                     let version = l["loader"]["version"].as_str().unwrap_or_default().to_string();
-                    let stable = if loader == "fabric" { l["loader"]["stable"].as_bool().unwrap_or(false) } else { !unstable(&version) };
-                    LoaderVersion { version, stable }
+                    LoaderVersion { stable: !unstable(&version), version, fits: true }
                 })
-                .collect()
+                .collect();
+            list.sort_by(|a, b| crate::jar::compare_versions(&b.version, &a.version));
+            mark_fitting(&mut list, min.as_deref());
+            list
         }
         "forge" => {
             let prefix = format!("{mc}-");
             let mut list: Vec<LoaderVersion> = arr(&get_json(client, FORGE_METADATA).await?[mc.as_str()])
                 .iter()
                 .filter_map(|v| v.as_str()?.strip_prefix(&prefix).map(str::to_string))
-                .map(|version| LoaderVersion { stable: true, version })
+                .map(|version| LoaderVersion { stable: true, version, fits: true })
                 .collect();
             list.reverse();
             list
@@ -307,7 +357,7 @@ pub async fn loader_versions(client: &reqwest::Client, loader: &str, game_versio
             let mut list: Vec<LoaderVersion> = arr(&get_json(client, NEOFORGE_VERSIONS).await?["versions"])
                 .iter()
                 .filter_map(|v| v.as_str().filter(|s| s.starts_with(&prefix)).map(str::to_string))
-                .map(|version| LoaderVersion { stable: !unstable(&version), version })
+                .map(|version| LoaderVersion { stable: !unstable(&version), version, fits: true })
                 .collect();
             list.reverse();
             list
@@ -1000,6 +1050,29 @@ mod tests {
         assert_eq!(neoforge_prefix("1.21"), "21.0.");
         assert_eq!(neoforge_prefix("26.1"), "26.1.0.");
         assert_eq!(neoforge_prefix("26.1.2"), "26.1.2.");
+    }
+
+    #[test]
+    fn fitting_loaders() {
+        let list = |v: &[&str]| v.iter().map(|x| LoaderVersion { version: x.to_string(), stable: !x.contains("beta"), fits: true }).collect::<Vec<_>>();
+        let fits = |l: &[LoaderVersion]| l.iter().filter(|v| v.fits).map(|v| v.version.clone()).collect::<Vec<_>>();
+        let mut l = list(&["0.21.0-beta.1", "0.20.1", "0.20.0", "0.19.5", "0.19.4", "0.4.8+build.159"]);
+        mark_fitting(&mut l, Some("0.19.5"));
+        assert_eq!(fits(&l), ["0.20.1", "0.20.0", "0.19.5"]);
+        mark_fitting(&mut l, None);
+        assert_eq!(fits(&l), ["0.20.1", "0.19.5", "0.4.8+build.159"]);
+    }
+
+    #[test]
+    #[ignore]
+    fn live_loaders() {
+        let client = crate::net::client().unwrap();
+        for (loader, mc) in [("fabric", "1.16.5"), ("fabric", "1.20.1"), ("fabric", "1.21.1"), ("fabric", "26.4.1"), ("quilt", "1.20.1"), ("quilt", "26.3"), ("forge", "1.20.1"), ("neoforge", "1.21.1")] {
+            let l = tauri::async_runtime::block_on(loader_versions(&client, loader, mc)).unwrap();
+            let f: Vec<_> = l.iter().filter(|v| v.fits).map(|v| v.version.as_str()).collect();
+            println!("{loader} {mc}: {} z {}: {:?} … {:?}", f.len(), l.len(), &f[..f.len().min(4)], f.last());
+            assert!(!f.is_empty());
+        }
     }
 
     struct Quiet;
