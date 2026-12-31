@@ -56,11 +56,13 @@
   const RELEASES = "https://github.com/RastamanPoland/zorza-client/releases/latest";
   let update = $state(null); // { version, notes }
   let updateCard = $state(false);
+  let updated = $state(null); // wynik aktualizacji po ponownym otwarciu: { version, ok }
   let seenVersion = $state(localStorage.getItem("seen-version")); // ostatnia wersja, której zmiany gracz widział
 
   function openUpdates() {
     view = "updates";
     updateCard = false;
+    updated = null;
     seenVersion = info?.version ?? seenVersion;
     if (seenVersion) localStorage.setItem("seen-version", seenVersion);
   }
@@ -580,7 +582,7 @@
   }
 
   async function checkUpdate(quiet = false) {
-    if (updating.phase === "checking" || updating.phase === "downloading") return;
+    if (["checking", "downloading", "installing"].includes(updating.phase)) return;
     updating = { phase: "checking", percent: 0, error: "" };
     try {
       update = await invoke("check_update");
@@ -613,6 +615,7 @@
         const [done, total] = e.payload;
         progress = total ? done / total : 0;
       }),
+      listen("update-installing", () => (updating.phase = "installing")),
       listen("update-progress", (e) => (updating.percent = e.payload)),
       listen("install-progress", (e) => {
         const [done, total, title] = e.payload;
@@ -642,6 +645,7 @@
         setStatus(t("Ready", "Gotowe"));
         refreshModCount();
         loadVersions();
+        updated = await invoke("update_result").catch(() => null);
         if (config.check_updates !== false) checkUpdate(true);
         await refreshAccounts();
         if (offline.active && offline.allowed) playOffline(offline.name);
@@ -983,7 +987,39 @@
   </div>
 {/if}
 
-{#if update && updateCard && view !== "updates"}
+{#if updating.phase === "installing"}
+  <div class="installing" role="alert">
+    <div class="brand">Z</div>
+    <h2>{t("Installing version", "Instaluję wersję")} {update?.version}</h2>
+    <p>{t("The launcher will now close and open again by itself.", "Launcher zaraz się zamknie i sam otworzy ponownie.")}</p>
+    <p class="muted">{t("This is normal and usually takes under a minute. Please don't open it yourself.", "To normalne i trwa zwykle poniżej minuty. Nie otwieraj go w tym czasie samodzielnie.")}</p>
+    <div class="bar"><div class="fill moving"></div></div>
+  </div>
+{/if}
+
+{#if updated && view !== "updates"}
+  <div class="update-card" role="status">
+    {#if updated.ok}
+      <strong>✓ {t("Launcher updated to", "Launcher zaktualizowany do")} {updated.version}</strong>
+      <div class="row end">
+        <button onclick={openUpdates}>{t("What's new", "Co nowego")}</button>
+        <button class="primary" onclick={() => (updated = null)}>OK</button>
+      </div>
+    {:else}
+      <strong>{t("The update was not installed", "Aktualizacja się nie zainstalowała")}</strong>
+      <p class="muted small">
+        {t(
+          `You still have version ${info?.version}. Your profiles and worlds are safe. Try again or download ${updated.version} from the website.`,
+          `Nadal masz wersję ${info?.version}. Twoje profile i światy są bezpieczne. Spróbuj ponownie albo pobierz ${updated.version} ze strony.`,
+        )}
+      </p>
+      <div class="row end">
+        <button onclick={() => (updated = null)}>{t("Close", "Zamknij")}</button>
+        <button class="primary" onclick={() => invoke("open_url", { url: RELEASES })}>{t("Download page", "Strona pobierania")}</button>
+      </div>
+    {/if}
+  </div>
+{:else if update && updateCard && view !== "updates"}
   <div class="update-card" role="status">
     <strong>{t("New launcher version", "Nowa wersja launchera")}: {update.version}</strong>
     {@render updateActions(true)}
@@ -1004,7 +1040,7 @@
 {#snippet updateActions(card)}
   {#if updating.phase === "downloading"}
     <div class="bar"><div class="fill" style:width="{updating.percent}%"></div></div>
-    <p class="muted small">{t("Downloading…", "Pobieram…")} {updating.percent}% · {t("the launcher will restart by itself", "launcher sam uruchomi się ponownie")}</p>
+    <p class="muted small">{t("Downloading…", "Pobieram…")} {updating.percent}% · {t("the launcher will close and open again by itself", "launcher sam się zamknie i otworzy ponownie")}</p>
   {:else}
     {#if updating.phase === "error"}<p class="error small">{updating.error}</p>{/if}
     {#if busy || modpackBusy}<p class="muted small">{t("Close the game or wait for the installation to finish.", "Zamknij grę albo poczekaj na koniec instalacji.")}</p>{/if}
@@ -1377,6 +1413,13 @@
   .update-card { position: fixed; right: 22px; bottom: 22px; z-index: 30; width: 340px; padding: 16px; border-radius: 14px;
     background: #111a35; border: 1px solid rgba(255, 255, 255, 0.14); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5); }
   .nav { position: relative; }
+  .installing { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+    text-align: center; padding: 30px; background: rgba(6, 8, 16, 0.94); backdrop-filter: blur(14px); }
+  .installing h2 { margin: 14px 0 0; font-size: 24px; font-weight: 800; }
+  .installing p { margin: 0; max-width: 460px; line-height: 1.5; }
+  .installing .bar { width: 280px; margin-top: 18px; overflow: hidden; }
+  .fill.moving { width: 35%; animation: moving 1.3s ease-in-out infinite alternate; }
+  @keyframes moving { from { transform: translateX(-20%); } to { transform: translateX(205%); } }
   .new-dot { position: absolute; top: 7px; right: 15px; width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
   .updates { flex: 1; min-height: 0; overflow: auto; padding: 4px 44px 34px; display: flex; flex-direction: column; gap: 12px; }
   .updates > * { flex-shrink: 0; width: 100%; max-width: 760px; }

@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.11.2",
+    "date": "2026-12-31",
+    "en": [
+      "Updates install without a separate installer window",
+      "The launcher tells you before it closes for an update and confirms when it is done"
+    ],
+    "pl": [
+      "Aktualizacje instalują się bez osobnego okna instalatora",
+      "Launcher uprzedza, że zamknie się na czas aktualizacji, i potwierdza, gdy jest gotowa"
+    ]
+  },
+  {
     "version": "0.11.1",
     "date": "2026-12-31",
     "en": [

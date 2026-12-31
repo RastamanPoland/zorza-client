@@ -674,7 +674,8 @@ pub fn run() {
             has_curseforge,
             skin::player_skin,
             updates::check_update,
-            updates::install_update
+            updates::install_update,
+            updates::update_result
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Zorza Client");

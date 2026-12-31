@@ -1,13 +1,13 @@
 //! Aktualizacje launchera z wydan na GitHubie.
 //! Podpis pobranego pliku sprawdza tauri-plugin-updater kluczem publicznym z tauri.conf.json.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Runtime, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
-use crate::GameState;
+use crate::{root_dir, GameState};
 
 #[derive(Default)]
 pub struct UpdateState(Mutex<Option<Update>>);
@@ -54,7 +54,45 @@ async fn run_install(app: &AppHandle, update: &Update) -> Result<(), String> {
     if cfg!(debug_assertions) {
         return Err(tr!("Update downloaded and verified; the development version does not install it.", "Aktualizacja pobrana i sprawdzona; wersja programistyczna jej nie instaluje."));
     }
-    update.install(bytes).map_err(|e| tr!("Could not install the update: {e}", "Nie udało się zainstalować aktualizacji: {e}"))
+    // na Windowsie program zaraz zniknie bez zadnego okna, wiec najpierw okno launchera mowi, co sie dzieje
+    let _ = app.emit("update-installing", &update.version);
+    note_start(&update.version);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    update.install(bytes).inspect_err(|_| note_clear()).map_err(|e| tr!("Could not install the update: {e}", "Nie udało się zainstalować aktualizacji: {e}"))
+}
+
+fn note_file() -> std::path::PathBuf {
+    root_dir().join("update.json")
+}
+
+/// Zapamietuje, ze trwa instalacja, zeby po ponownym otwarciu powiedziec, czy sie udala.
+fn note_start(version: &str) {
+    let _ = std::fs::write(note_file(), serde_json::json!({ "version": version }).to_string());
+}
+
+fn note_clear() {
+    let _ = std::fs::remove_file(note_file());
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+pub struct UpdateResult {
+    version: String,
+    #[serde(default)]
+    ok: bool,
+}
+
+/// Wynik ostatniej aktualizacji; podawany tylko raz.
+#[tauri::command]
+pub fn update_result() -> Option<UpdateResult> {
+    finished(env!("CARGO_PKG_VERSION"))
+}
+
+fn finished(current: &str) -> Option<UpdateResult> {
+    let saved = std::fs::read(note_file()).ok()?;
+    note_clear();
+    let r: UpdateResult = serde_json::from_slice(&saved).ok()?;
+    let ok = r.version.trim_start_matches('v') == current;
+    Some(UpdateResult { ok, ..r })
 }
 
 /// Pobiera plik i sprawdza jego podpis. Okno dostaje procent w zdarzeniu "update-progress".
@@ -130,5 +168,22 @@ mod tests {
         assert!(try_update("0.12.0", "podmieniony").unwrap().is_err());
         assert_eq!(try_update("0.11.0", "nowa wersja"), None);
         assert_eq!(try_update("0.10.0", "nowa wersja"), None);
+    }
+}
+
+#[cfg(test)]
+mod note_tests {
+    use super::*;
+
+    #[test]
+    fn tells_the_result_once() {
+        let _ = std::fs::create_dir_all(root_dir());
+        note_clear();
+        assert_eq!(finished("0.12.0"), None);
+        note_start("0.12.0");
+        assert_eq!(finished("0.12.0"), Some(UpdateResult { version: "0.12.0".into(), ok: true }));
+        assert_eq!(finished("0.12.0"), None);
+        note_start("0.12.0");
+        assert!(!finished("0.11.2").unwrap().ok);
     }
 }
