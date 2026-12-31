@@ -21,17 +21,19 @@ pub struct Account {
     pub name: String,
     pub uuid: String,
     pub token: String,
+    pub offline: bool,
 }
 
 #[derive(Serialize, Clone)]
 pub struct PublicAccount {
     pub name: String,
     pub uuid: String,
+    pub offline: bool,
 }
 
 impl From<&Account> for PublicAccount {
     fn from(a: &Account) -> Self {
-        PublicAccount { name: a.name.clone(), uuid: a.uuid.clone() }
+        PublicAccount { name: a.name.clone(), uuid: a.uuid.clone(), offline: a.offline }
     }
 }
 
@@ -167,6 +169,82 @@ fn remember(account: &Account, refresh_token: &str, used_token: Option<&str>) {
     }
     store.active = account.uuid.clone();
     save_store(&store);
+}
+
+/// Granie offline: ostatni nick i to, czy jest wybrany. Osobny plik, bo auth.json nalezy tez do wersji w Pythonie.
+#[derive(Serialize, Deserialize, Clone, Default)]
+struct OfflineSaved {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    active: bool,
+}
+
+#[derive(Serialize)]
+pub struct OfflineInfo {
+    pub name: String,
+    pub active: bool,
+    /// Czy zapisane jest konto z kupiona gra.
+    pub allowed: bool,
+}
+
+fn offline_file() -> std::path::PathBuf {
+    root_dir().join("offline.json")
+}
+
+fn load_offline() -> OfflineSaved {
+    std::fs::read(offline_file()).ok().and_then(|d| serde_json::from_slice(&d).ok()).unwrap_or_default()
+}
+
+pub fn offline_info() -> OfflineInfo {
+    let saved = load_offline();
+    OfflineInfo { name: saved.name, active: saved.active, allowed: owns_game() }
+}
+
+/// Konto dostaje uuid dopiero, gdy Mojang potwierdzi, ze ma kupiona gre.
+fn owns_game() -> bool {
+    load_store().accounts.iter().any(|a| !a.uuid.is_empty())
+}
+
+pub fn stop_offline() {
+    let mut saved = load_offline();
+    if saved.active {
+        saved.active = false;
+        let _ = std::fs::write(offline_file(), serde_json::to_vec(&saved).unwrap_or_default());
+    }
+}
+
+/// Ten sam uuid, ktory nadaje graczowi serwer w trybie offline (UUID v3 z "OfflinePlayer:nick").
+fn offline_uuid(name: &str) -> String {
+    use md5::{Digest, Md5};
+    let mut b: [u8; 16] = Md5::digest(format!("OfflinePlayer:{name}")).into();
+    b[6] = (b[6] & 0x0f) | 0x30;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+pub fn check_offline_allowed() -> Result<(), String> {
+    if owns_game() {
+        return Ok(());
+    }
+    Err(tr!(
+        "Sign in once with an account that owns Minecraft. After that you can play offline under any name.",
+        "Zaloguj się raz kontem, które ma kupionego Minecrafta. Potem możesz grać offline z dowolnym nickiem."
+    ))
+}
+
+pub fn offline_account(name: &str) -> Result<Account, String> {
+    let name = name.trim();
+    if !(3..=16).contains(&name.len()) || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err(tr!(
+            "The name must have 3 to 16 characters: letters without accents, digits or _",
+            "Nick musi mieć od 3 do 16 znaków: litery bez polskich znaków, cyfry albo _"
+        ));
+    }
+    check_offline_allowed()?;
+    let saved = OfflineSaved { name: name.to_string(), active: true };
+    std::fs::write(offline_file(), serde_json::to_vec(&saved).unwrap_or_default()).map_err(|e| e.to_string())?;
+    Ok(Account { name: name.to_string(), uuid: offline_uuid(name), token: "0".into(), offline: true })
 }
 
 fn client_id() -> String {
@@ -372,9 +450,42 @@ pub async fn login(app: &AppHandle, cancel: &AtomicBool, target: Target) -> Resu
         name: profile["name"].as_str().unwrap_or("?").to_string(),
         uuid: profile["id"].as_str().unwrap_or_default().to_string(),
         token: mc_token,
+        offline: false,
     };
     if !refresh.is_empty() && !account.uuid.is_empty() {
         remember(&account, &refresh, used.as_deref());
     }
     Ok(account)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offline_names() {
+        // wartosc z Javy: UUID.nameUUIDFromBytes("OfflinePlayer:Notch")
+        assert_eq!(offline_uuid("Notch"), "b50ad385829d3141a2167e7d7539ba7f");
+        for bad in ["ab", "za_dlugi_nick_gracza", "zażółć", "a b c", ""] {
+            assert!(offline_account(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn offline_needs_owned_game() {
+        let _ = std::fs::create_dir_all(root_dir());
+        let _ = std::fs::remove_file(auth_file());
+        assert!(offline_account("Gracz_1").is_err());
+        // sam token bez potwierdzonego konta nie wystarcza
+        save_store(&Store { accounts: vec![SavedAccount { refresh_token: "x".into(), ..Default::default() }], active: String::new() });
+        assert!(offline_account("Gracz_1").is_err());
+        save_store(&Store { accounts: vec![SavedAccount { uuid: "1".into(), name: "A".into(), refresh_token: "x".into() }], active: "1".into() });
+        let a = offline_account(" Gracz_1 ").unwrap();
+        assert!(a.offline && a.name == "Gracz_1" && a.token == "0");
+        assert!(offline_info().active);
+        stop_offline();
+        assert!(!offline_info().active && offline_info().name == "Gracz_1");
+        remove_account("1");
+        assert!(!offline_info().allowed);
+    }
 }

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::auth::Account;
-use crate::net::{download, download_all, get_json, Task};
+use crate::net::{cached_json as get_json, download, download_all, Task};
 use crate::root_dir;
 
 const MANIFEST_URL: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
@@ -859,7 +859,7 @@ fn build_command(
         ("clientid", String::new()),
         ("auth_session", format!("token:{}:{}", account.token, account.uuid.replace('-', ""))),
         ("game_assets", legacy_assets(v, game_dir).display().to_string()),
-        ("user_type", "msa".into()),
+        ("user_type", if account.offline { "legacy" } else { "msa" }.into()),
         ("user_properties", "{}".into()),
         ("version_name", vid.to_string()),
         ("version_type", v["type"].as_str().unwrap_or("release").to_string()),
@@ -1092,7 +1092,7 @@ mod tests {
         for item in list.split(';') {
             let (version, loader) = item.split_once(',').unwrap();
             let cfg = LaunchCfg { game_version: version.into(), loader: loader.into(), loader_version: String::new(), memory_mb: 1536, jvm_args: String::new(), java_path: String::new() };
-            let account = Account { name: "Test".into(), uuid: "00000000000000000000000000000001".into(), token: "0".into() };
+            let account = Account { name: "Test".into(), uuid: "00000000000000000000000000000001".into(), token: "0".into(), offline: true };
             let dir = root_dir().join("gra").join(item.replace([',', ' '], "-"));
             println!("== {item}");
             let cmd = match tauri::async_runtime::block_on(prepare(&cfg, &account, &dir, &Quiet)) {

@@ -25,6 +25,7 @@ futures = "0.3"
 toml = "1"
 base64 = "0.22"
 sha1 = "0.10"
+md-5 = "0.10"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]

@@ -30,6 +30,22 @@ pub async fn get_json(client: &reqwest::Client, url: &str) -> Result<Value, Stri
     read_json(client.get(url), url).await
 }
 
+/// Jak get_json, ale bez internetu oddaje ostatnia zapamietana odpowiedz, zeby pobrana juz gre dalo sie uruchomic.
+pub async fn cached_json(client: &reqwest::Client, url: &str) -> Result<Value, String> {
+    let file = crate::root_dir().join("cache").join("meta").join(format!("{}.json", sha1_hex(url.as_bytes())));
+    match get_json(client, url).await {
+        Ok(v) => {
+            let tmp = part_path(&file);
+            let _ = std::fs::create_dir_all(file.parent().unwrap_or(&file));
+            if std::fs::write(&tmp, v.to_string()).is_ok() {
+                let _ = std::fs::rename(&tmp, &file);
+            }
+            Ok(v)
+        }
+        Err(e) => std::fs::read(&file).ok().and_then(|d| serde_json::from_slice(&d).ok()).ok_or(e),
+    }
+}
+
 pub async fn post_json(client: &reqwest::Client, url: &str, body: &Value) -> Result<Value, String> {
     read_json(client.post(url).json(body), url).await
 }

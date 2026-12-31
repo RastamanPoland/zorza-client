@@ -32,7 +32,12 @@ fn skin_url(profile: &Value) -> Option<(String, bool)> {
 
 async fn fetch(uuid: &str) -> Result<Skin, String> {
     let client = net::client()?;
-    let profile = net::get_json(&client, &format!("https://sessionserver.mojang.com/session/minecraft/profile/{uuid}")).await?;
+    // uuid w wersji 3 to nick offline, ktorego Mojang nie zna
+    let profile = if uuid.as_bytes().get(12) == Some(&b'3') {
+        Value::Null
+    } else {
+        net::get_json(&client, &format!("https://sessionserver.mojang.com/session/minecraft/profile/{uuid}")).await?
+    };
     let (url, slim) = skin_url(&profile).unwrap_or((DEFAULT_SKIN.into(), false));
     let answer = client.get(&url).send().await.and_then(|r| r.error_for_status()).map_err(|e| e.to_string())?;
     let png = answer.bytes().await.map_err(|e| e.to_string())?;

@@ -111,9 +111,26 @@ fn list_accounts() -> Vec<auth::AccountEntry> {
 fn remove_account(uuid: String, state: State<'_, AuthState>) {
     auth::remove_account(&uuid);
     let mut current = state.account.lock().unwrap();
-    if current.as_ref().is_some_and(|a| a.uuid == uuid) {
+    if current.as_ref().is_some_and(|a| a.uuid == uuid || (a.offline && auth::check_offline_allowed().is_err())) {
         *current = None;
     }
+}
+
+#[tauri::command]
+fn offline_info() -> auth::OfflineInfo {
+    auth::offline_info()
+}
+
+/// Granie offline z wlasnym nickiem, bez laczenia sie z Microsoftem.
+#[tauri::command]
+fn play_offline(name: String, state: State<'_, AuthState>) -> Result<PublicAccount, String> {
+    let account = auth::offline_account(&name)?;
+    if let Some(c) = state.cancel.lock().unwrap().take() {
+        c.store(true, Ordering::Relaxed);
+    }
+    let public = PublicAccount::from(&account);
+    *state.account.lock().unwrap() = Some(account);
+    Ok(public)
 }
 
 async fn run_login(app: AppHandle, state: &AuthState, target: auth::Target) -> Result<PublicAccount, String> {
@@ -129,6 +146,10 @@ async fn run_login(app: AppHandle, state: &AuthState, target: auth::Target) -> R
         }
     }
     let account = result?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err(tr!("Sign-in cancelled", "Logowanie anulowane")); // w miedzyczasie wybrano cos innego
+    }
+    auth::stop_offline();
     let public = PublicAccount::from(&account);
     *state.account.lock().unwrap() = Some(account);
     Ok(public)
@@ -145,8 +166,12 @@ fn cancel_login(state: State<'_, AuthState>) {
 #[tauri::command]
 fn logout(state: State<'_, AuthState>) {
     let mut current = state.account.lock().unwrap();
-    if let Some(a) = current.take() {
-        auth::remove_account(&a.uuid);
+    match current.take() {
+        Some(a) if a.offline => auth::stop_offline(),
+        Some(a) => {
+            auth::remove_account(&a.uuid);
+        }
+        None => {}
     }
 }
 
@@ -516,6 +541,9 @@ async fn launch(
     game_state: State<'_, GameState>,
 ) -> Result<(), String> {
     let account = auth.account.lock().unwrap().clone().ok_or_else(|| tr!("Sign in first", "Najpierw się zaloguj"))?;
+    if account.offline {
+        auth::check_offline_allowed()?;
+    }
     {
         let mut busy = game_state.busy.lock().unwrap();
         if busy.is_some() {
@@ -613,6 +641,8 @@ pub fn run() {
             switch_account,
             list_accounts,
             remove_account,
+            offline_info,
+            play_offline,
             open_url,
             get_profiles,
             save_profiles,

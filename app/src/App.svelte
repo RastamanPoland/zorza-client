@@ -35,6 +35,8 @@
   let addingAccount = $state(false);
   let loggingIn = $state(false);
   let loginCode = $state(null);
+  let offline = $state({ name: "", active: false, allowed: false });
+  let nick = $state(null); // okno z nickiem offline: { name, error }
   let menu = $state(null); // "account" | "folders" | null
   let playAfterLogin = $state(null);
 
@@ -244,6 +246,24 @@
   // ------------------------------------------------------------- logowanie
   async function refreshAccounts() {
     accounts = await invoke("list_accounts").catch(() => []);
+    offline = await invoke("offline_info").catch(() => offline);
+  }
+
+  function askNick() {
+    menu = null;
+    nick = { name: offline.name, error: "" };
+  }
+
+  async function playOffline(name) {
+    try {
+      account = await invoke("play_offline", { name });
+      nick = null;
+      setStatus(t(`Playing offline as ${account.name}`, `Grasz offline jako ${account.name}`));
+    } catch (e) {
+      if (nick) nick.error = String(e);
+      else setStatus(String(e), true);
+    }
+    refreshAccounts();
   }
 
   // command: "login" (aktywne konto), "add_account" (nowe) albo "switch_account" (z uuid)
@@ -280,8 +300,8 @@
   async function removeAccount(a) {
     if (!confirm(t(`Remove the account ${a.name} from the launcher?`, `Usunąć konto ${a.name} z launchera?`))) return;
     await invoke("remove_account", { uuid: a.uuid });
-    if (account?.uuid === a.uuid) account = null;
     await refreshAccounts();
+    if (account?.uuid === a.uuid || (account?.offline && !offline.allowed)) account = null;
     setStatus(t(`Removed account ${a.name}`, `Usunięto konto ${a.name}`));
     const next = accounts.find((x) => x.active);
     if (!account && next) login("switch_account", { uuid: next.uuid });
@@ -541,7 +561,8 @@
   function onKey(e) {
     if (e.key === "Escape") {
       if (dialog?.busy) return;
-      if (dialog) dialog = null;
+      if (nick) nick = null;
+      else if (dialog) dialog = null;
       else if (menu) menu = null;
     } else if (e.key === "Enter" && dialog && dialog.kind !== "change" && !(dialog.kind === "edit" && dialog.tab !== "version" && dialog.tab !== "settings")) {
       e.preventDefault();
@@ -614,7 +635,8 @@
         loadVersions();
         if (config.check_updates !== false) checkUpdate(true);
         await refreshAccounts();
-        if (await invoke("has_saved_login")) login(); // ciche odświeżenie zapisanej sesji
+        if (offline.active && offline.allowed) playOffline(offline.name);
+        else if (await invoke("has_saved_login")) login(); // ciche odświeżenie zapisanej sesji
       } catch (e) {
         setStatus(String(e), true);
       }
@@ -681,7 +703,7 @@
           class="account"
           onclick={(e) => {
             e.stopPropagation();
-            account || accounts.length ? (menu = menu === "account" ? null : "account") : login("add_account");
+            menu = menu === "account" ? null : "account";
           }}
           disabled={loggingIn && !loginCode}
         >
@@ -696,11 +718,12 @@
           <span class="acc-name">
             {#if loggingIn}{t("Signing in…", "Logowanie…")}{:else if account}{account.name}{:else}{t("Sign in", "Zaloguj się")}{/if}
           </span>
-          {#if account || accounts.length}<Icon name="chevron" size={16} />{/if}
+          {#if account?.offline}<span class="tag-offline">offline</span>{/if}
+          <Icon name="chevron" size={16} />
         </button>
         {#if menu === "account"}
           <div class="menu" onclick={(e) => e.stopPropagation()} role="presentation">
-            <div class="menu-item muted">{t("Accounts", "Konta")}</div>
+            {#if accounts.length}<div class="menu-item muted">{t("Accounts", "Konta")}</div>{/if}
             {#each accounts as a (a.uuid)}
               <div class="account-row">
                 <button class="menu-item" class:current={a.uuid === account?.uuid} onclick={() => switchAccount(a)}>
@@ -713,10 +736,13 @@
                 <button class="remove" title={t("Remove account", "Usuń konto")} onclick={() => removeAccount(a)}>✕</button>
               </div>
             {/each}
-            <div class="sep"></div>
-            <button class="menu-item" onclick={() => login("add_account")}>＋ {t("Add account", "Dodaj konto")}</button>
+            {#if accounts.length}<div class="sep"></div>{/if}
+            <button class="menu-item" onclick={() => login("add_account")}>＋ {accounts.length ? t("Add account", "Dodaj konto") : t("Sign in with Microsoft", "Zaloguj się kontem Microsoft")}</button>
+            <button class="menu-item" class:current={account?.offline} onclick={askNick}>
+              {account?.offline ? t("Change offline name", "Zmień nick offline") : t("Play offline with a name", "Graj offline z nickiem")}
+            </button>
             {#if account}
-              <button class="menu-item" onclick={logout}>{t("Sign out", "Wyloguj")} ({account.name})</button>
+              <button class="menu-item" onclick={logout}>{account.offline ? t("Stop playing offline", "Zakończ granie offline") : t("Sign out", "Wyloguj")} ({account.name})</button>
             {/if}
           </div>
         {/if}
@@ -864,6 +890,40 @@
     {/if}
   </div>
 </div>
+
+{#if nick}
+  <div class="overlay">
+    <form class="dialog" onsubmit={(e) => { e.preventDefault(); if (offline.allowed) playOffline(nick.name); }}>
+      <h2>{t("Play offline", "Graj offline")}</h2>
+      {#if offline.allowed}
+        <!-- svelte-ignore a11y_autofocus -->
+        <label>{t("Name in the game", "Nick w grze")}<input bind:value={nick.name} maxlength="16" autofocus spellcheck="false" autocomplete="off" /></label>
+        <p class="muted small">
+          {t(
+            "Works in your own worlds and on servers without account checking. Other servers need a Microsoft account. A new name means a new character: in existing worlds the inventory may be empty.",
+            "Działa w Twoich światach i na serwerach bez sprawdzania kont. Pozostałe serwery wymagają konta Microsoft. Nowy nick to nowa postać: w istniejących światach ekwipunek może być pusty.",
+          )}
+        </p>
+      {:else}
+        <p>
+          {t(
+            "Sign in once with an account that owns Minecraft. After that you can play offline under any name, also without internet.",
+            "Zaloguj się raz kontem, które ma kupionego Minecrafta. Potem możesz grać offline z dowolnym nickiem, także bez internetu.",
+          )}
+        </p>
+      {/if}
+      {#if nick.error}<p class="nick-err">{nick.error}</p>{/if}
+      <div class="row">
+        {#if offline.allowed}
+          <button class="primary" type="submit" disabled={!nick.name.trim()}>{t("Use this name", "Użyj tego nicku")}</button>
+        {:else}
+          <button class="primary" type="button" onclick={() => { nick = null; login("add_account"); }}>{t("Sign in", "Zaloguj się")}</button>
+        {/if}
+        <button type="button" onclick={() => (nick = null)}>{t("Cancel", "Anuluj")}</button>
+      </div>
+    </form>
+  </div>
+{/if}
 
 {#if loginCode}
   <div class="overlay">
@@ -1146,6 +1206,8 @@
   .avatar.empty { display: grid; place-items: center; background: var(--panel2); color: var(--muted); }
   .avatar.mini { display: inline-grid; width: 20px; height: 20px; border-radius: 5px; vertical-align: -5px; margin-right: 6px; font-size: 11px; }
   .acc-name { font-weight: 600; }
+  .nick-err { color: var(--red); }
+  .tag-offline { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; }
 
   .menu-wrap { position: relative; }
   .menu { position: absolute; right: 0; top: calc(100% + 6px); min-width: 230px; z-index: 30; padding: 6px;
