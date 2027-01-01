@@ -1,6 +1,6 @@
 [package]
 name = "zorza"
-version = "0.11.3"
+version = "0.11.4"
 description = "Zorza Client - launcher Minecraft: Java Edition"
 authors = ["RastamanPoland"]
 edition = "2021"

@@ -767,7 +767,10 @@ const SPEED: &[(&[(&str, &str)], &[&str])] = &[
     (&[("uXXizFIs", "FerriteCore")], &["ferritecore"]),
     (&[("5ZwdcRci", "ImmediatelyFast")], &["immediatelyfast"]),
     (&[("NNAgCjsB", "Entity Culling")], &["entityculling"]),
+    (&[(MOD_MENU, "Mod Menu")], &["modmenu"]),
 ];
+/// Nie przyspiesza, ale pokazuje w grze liste modow. Forge i NeoForge maja taka liste same z siebie.
+const MOD_MENU: &str = "mOgUt4GM";
 
 #[derive(Serialize, Default, Debug)]
 pub struct SpeedPlan {
@@ -793,7 +796,8 @@ pub async fn speed_plan(game_dir: &Path, game_version: &str, loader: &str) -> Re
         }
         present.insert(m.id, m.title);
     }
-    let checks = SPEED.iter().map(|(projects, same)| {
+    let set: Vec<_> = SPEED.iter().filter(|(p, _)| p[0].0 != MOD_MENU || matches!(loader, "fabric" | "quilt")).collect();
+    let checks = set.iter().map(|(projects, same)| {
         let (client, loaders, present) = (&client, &loaders, &present);
         async move {
             let have = same.iter().copied().chain(projects.iter().map(|p| p.0)).find_map(|id| present.get(id));
@@ -809,7 +813,7 @@ pub async fn speed_plan(game_dir: &Path, game_version: &str, loader: &str) -> Re
         }
     });
     let mut plan = SpeedPlan::default();
-    for (found, (projects, _)) in futures::future::join_all(checks).await.into_iter().zip(SPEED) {
+    for (found, (projects, _)) in futures::future::join_all(checks).await.into_iter().zip(&set) {
         match found? {
             (Some(hit), _) => plan.add.push(hit),
             (_, Some(title)) => plan.have.push(title),
@@ -1574,10 +1578,12 @@ mod tests {
             std::fs::remove_dir_all(&game).unwrap();
             names
         };
-        assert_eq!(run("26.4.1", "fabric", &[]).len(), 5);
+        assert_eq!(run("26.4.1", "fabric", &[]).len(), 6);
         assert!(run("1.20.1", "forge", &[]).contains(&"Embeddium".to_string()));
-        assert!(run("1.21.1", "neoforge", &[]).contains(&"Sodium".to_string()));
-        assert!(run("1.20.1", "quilt", &[]).contains(&"Sodium".to_string()));
+        let neo = run("1.21.1", "neoforge", &[]);
+        assert!(neo.contains(&"Sodium".to_string()) && !neo.contains(&"Mod Menu".to_string()));
+        let quilt = run("1.20.1", "quilt", &[]);
+        assert!(quilt.contains(&"Sodium".to_string()) && quilt.contains(&"Mod Menu".to_string()));
         assert!(!run("1.20.1", "forge", &["OptiFine_1.20.1_HD_U_I6.jar"]).contains(&"Embeddium".to_string()));
         assert_eq!(run("1.8.9", "forge", &[]), ["Entity Culling"]);
     }

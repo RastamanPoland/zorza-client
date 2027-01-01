@@ -170,8 +170,18 @@
     refreshEditLists();
   }
 
+  // Własne okienko zamiast systemowego: „await ask({...})” zwraca true po potwierdzeniu.
+  let asking = $state.raw(null);
+  function ask(q) {
+    asking?.done(false);
+    return new Promise((resolve) => {
+      asking = { ...q, done: (yes) => { asking = null; resolve(yes); } };
+    });
+  }
+  const openModal = (el) => el.showModal();
+
   async function removeMod(m) {
-    if (!confirm(t(`Remove ${m.base} from the profile?`, `Usunąć ${m.base} z profilu?`))) return;
+    if (!(await ask({ title: t("Remove this mod?", "Usunąć ten mod?"), text: m.title, yes: t("Remove", "Usuń"), danger: true }))) return;
     try {
       await invoke("remove_mod", { pid: dialog.pid, file: m.file });
       editMsg = { text: `${t("Removed", "Usunięto")}: ${m.title}`, error: false };
@@ -182,7 +192,7 @@
   }
 
   async function removePack(m) {
-    if (!confirm(t(`Remove ${m.file} from the profile?`, `Usunąć ${m.file} z profilu?`))) return;
+    if (!(await ask({ title: t("Remove this resource pack?", "Usunąć tę paczkę zasobów?"), text: m.title, yes: t("Remove", "Usuń"), danger: true }))) return;
     try {
       await invoke("remove_resourcepack", { pid: dialog.pid, file: m.file });
       editMsg = { text: `${t("Removed", "Usunięto")}: ${m.title}`, error: false };
@@ -229,7 +239,7 @@
             info.blocked.slice(0, 15).map((b) => `• ${b.name} (${b.file}) → ${b.folder}`).join("\n"),
         );
       }
-      if (notes.length) alert(msg + "\n\n" + notes.join("\n\n"));
+      if (notes.length) ask({ title: msg, text: notes.join("\n\n") });
     } catch (e) {
       setStatus(String(e), true);
     } finally {
@@ -309,7 +319,12 @@
   }
 
   async function removeAccount(a) {
-    if (!confirm(t(`Remove the account ${a.name} from the launcher?`, `Usunąć konto ${a.name} z launchera?`))) return;
+    if (!(await ask({
+      title: t(`Remove the account ${a.name}?`, `Usunąć konto ${a.name}?`),
+      text: t("It only disappears from the launcher. You can sign in again at any time.", "Zniknie tylko z launchera. Możesz zalogować się ponownie w każdej chwili."),
+      yes: t("Remove", "Usuń"),
+      danger: true,
+    }))) return;
     await invoke("remove_account", { uuid: a.uuid });
     await refreshAccounts();
     if (account?.uuid === a.uuid || (account?.offline && !offline.allowed)) account = null;
@@ -511,6 +526,7 @@
     FerriteCore: () => t("uses less memory", "zmniejsza zużycie pamięci"),
     ImmediatelyFast: () => t("draws menus, text and mobs faster", "szybciej rysuje menu, napisy i moby"),
     "Entity Culling": () => t("skips what you cannot see", "nie rysuje tego, czego nie widać"),
+    "Mod Menu": () => t("adds a list of mods to the game menu", "dodaje w menu gry listę modów"),
   };
 
   async function openSpeed(pid = data.selected) {
@@ -598,15 +614,17 @@
     }
   }
 
-  function deleteProfile() {
+  async function deleteProfile() {
     const pid = data.selected;
     if (pid === "default") return setStatus(t("The default profile cannot be removed.", "Profilu domyślnego nie można usunąć."), true);
     if (busyPid === pid || runningPid === pid) return setStatus(t("Close the game before removing the profile.", "Zamknij grę przed usunięciem profilu."), true);
     const name = data.profiles[pid].name;
-    if (!confirm(t(
-      `Remove profile “${name}” from the list?\n\nIts files (worlds, mods) stay on disk.`,
-      `Usunąć profil „${name}” z listy?\n\nPliki (światy, mody) zostaną na dysku.`,
-    ))) return;
+    if (!(await ask({
+      title: t(`Remove profile “${name}”?`, `Usunąć profil „${name}”?`),
+      text: t("It only disappears from the list. Its files (worlds, mods) stay on disk.", "Zniknie tylko z listy. Jego pliki (światy, mody) zostaną na dysku."),
+      yes: t("Remove", "Usuń"),
+      danger: true,
+    }))) return;
     delete data.profiles[pid];
     data.selected = data.profiles.default ? "default" : Object.keys(data.profiles)[0];
     saveProfiles();
@@ -623,6 +641,7 @@
   }
 
   function onKey(e) {
+    if (asking) return; // okienko samo obsługuje Escape i Enter
     if (e.key === "Escape") {
       if (dialog?.busy) return;
       if (nick) nick = null;
@@ -710,6 +729,25 @@
     return () => unlisteners.forEach((u) => u.then((fn) => fn()));
   });
 </script>
+
+{#if asking}
+  {@const q = asking}
+  <dialog class="ask" aria-labelledby="ask-title" use:openModal oncancel={(e) => { e.preventDefault(); q.done(false); }}>
+    <div class="ask-head">
+      <span class="ask-icon" class:bad={q.danger}><Icon name={q.danger ? "trash" : "box"} size={20} /></span>
+      <h2 id="ask-title">{q.title}</h2>
+    </div>
+    <p>{q.text}</p>
+    <div class="row end">
+      {#if q.yes}
+        <button onclick={() => q.done(false)}>{t("Cancel", "Anuluj")}</button>
+        <button class="ask-yes" onclick={() => q.done(true)}>{q.yes}</button>
+      {:else}
+        <button class="primary" onclick={() => q.done(true)}>{t("Got it", "Rozumiem")}</button>
+      {/if}
+    </div>
+  </dialog>
+{/if}
 
 <svelte:window onkeydown={onKey} onclick={() => (menu = null)} />
 
@@ -1489,6 +1527,16 @@
   .fill { height: 100%; background: var(--accent); transition: width 0.2s; }
 
   /* ---------- okna dialogowe ---------- */
+  .ask { width: 430px; max-width: calc(100vw - 40px); padding: 22px 24px; border-radius: 18px; color: inherit;
+    background: #10121f; border: 1px solid rgba(255, 255, 255, 0.1); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6); }
+  .ask::backdrop { background: rgba(3, 4, 10, 0.66); backdrop-filter: blur(6px); }
+  .ask-head { display: flex; align-items: center; gap: 12px; }
+  .ask-head h2 { margin: 0; font-size: 17px; font-weight: 800; overflow-wrap: anywhere; }
+  .ask-icon { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; color: var(--green); background: rgba(61, 220, 151, 0.14); }
+  .ask-icon.bad { color: var(--red); background: rgba(255, 92, 122, 0.14); }
+  .ask p { margin: 14px 0 20px; max-height: 45vh; overflow: auto; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: #b9bdd3; user-select: text; }
+  .ask-yes { background: #d93a5b; border-color: #d93a5b; color: #fff; font-weight: 700; }
+  .ask-yes:hover { background: #e84c6c; }
   .overlay { position: fixed; inset: 0; background: rgba(3, 4, 10, 0.66); backdrop-filter: blur(6px); display: grid; place-items: center; z-index: 40; }
   .dialog { width: 560px; max-height: 90vh; overflow: auto; padding: 24px 26px; border-radius: 18px;
     background: rgba(12, 15, 28, 0.97); border: 1px solid var(--line); box-shadow: 0 24px 70px rgba(0, 0, 0, 0.65); }

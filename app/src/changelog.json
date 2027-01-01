@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.11.4",
+    "date": "2027-01-01",
+    "en": [
+      "“Speed up the game” also adds Mod Menu (Fabric and Quilt), so you can see your mods in the game menu",
+      "New look for the questions before removing profiles, mods and accounts"
+    ],
+    "pl": [
+      "„Przyspiesz grę” dodaje też Mod Menu (Fabric i Quilt), żeby w menu gry było widać listę modów",
+      "Nowy wygląd pytań przed usunięciem profilu, moda i konta"
+    ]
+  },
+  {
     "version": "0.11.3",
     "date": "2027-01-01",
     "en": [
