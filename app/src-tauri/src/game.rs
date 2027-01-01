@@ -1095,6 +1095,12 @@ mod tests {
             let account = Account { name: "Test".into(), uuid: "00000000000000000000000000000001".into(), token: "0".into(), offline: true };
             let dir = root_dir().join("gra").join(item.replace([',', ' '], "-"));
             println!("== {item}");
+            if std::env::var("ZORZA_TEST_SPEED").is_ok() {
+                let place = crate::content::Place::new("mod", &dir, None).unwrap();
+                let plan = tauri::async_runtime::block_on(crate::content::speed_plan(&dir, version, loader)).unwrap();
+                let r = tauri::async_runtime::block_on(crate::content::install_many(&plan.add, "mod", &place, version, loader, |_, _| {})).unwrap();
+                println!("mody: {:?} + {:?}", r.installed, r.dependencies);
+            }
             let cmd = match tauri::async_runtime::block_on(prepare(&cfg, &account, &dir, &Quiet)) {
                 Ok(c) => c,
                 Err(e) => { println!("BLAD {e}"); bad.push(item.to_string()); continue; }

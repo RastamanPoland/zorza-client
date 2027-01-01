@@ -503,6 +503,59 @@
     }
   }
 
+  // ------------------------------------------------- mody przyspieszające grę
+  const SPEED_INFO = {
+    Sodium: () => t("draws the world much faster", "dużo szybciej rysuje świat"),
+    Embeddium: () => t("draws the world much faster", "dużo szybciej rysuje świat"),
+    Lithium: () => t("speeds up the world and mobs", "przyspiesza działanie świata i mobów"),
+    FerriteCore: () => t("uses less memory", "zmniejsza zużycie pamięci"),
+    ImmediatelyFast: () => t("draws menus, text and mobs faster", "szybciej rysuje menu, napisy i moby"),
+    "Entity Culling": () => t("skips what you cannot see", "nie rysuje tego, czego nie widać"),
+  };
+
+  async function openSpeed(pid = data.selected) {
+    const p = data.profiles[pid];
+    const vanilla = p.loader === "vanilla";
+    dialog = { kind: "speed", pid, vanilla, loader: vanilla ? "fabric" : p.loader || "fabric", plan: null, busy: "", report: null, error: "" };
+    const d = dialog;
+    try {
+      d.plan = await invoke("speed_plan", { pid, loader: d.loader });
+    } catch (e) {
+      d.error = String(e);
+    }
+  }
+
+  async function applySpeed() {
+    const d = dialog;
+    if (d.busy) return;
+    if (busyPid === d.pid || runningPid === d.pid) return (d.error = t("Close the game first.", "Najpierw zamknij grę."));
+    d.error = "";
+    try {
+      if (d.vanilla) {
+        // czysty profil zostaje bez zmian, mody trafiają do kopii z Fabric
+        d.busy = t("Copying the profile…", "Kopiuję profil…");
+        const p = $state.snapshot(data.profiles[d.pid]);
+        const name = `${p.name.slice(0, 31)} (Fabric)`;
+        const dst = newId(name);
+        await invoke("copy_profile", { src: d.pid, dst });
+        delete p.loader_version;
+        data.profiles[dst] = { ...p, name, loader: "fabric" };
+        data.selected = dst;
+        await invoke("save_profiles", { data: $state.snapshot(data) });
+        d.pid = dst;
+        d.vanilla = false; // przy ponownej próbie nie rób drugiej kopii
+        d.copied = name;
+      }
+      d.busy = t("Installing…", "Instaluję…");
+      d.report = await invoke("install_many", { pid: d.pid, kind: "mod", hits: $state.snapshot(d.plan.add), world: null });
+    } catch (e) {
+      d.error = String(e);
+    } finally {
+      d.busy = "";
+      refreshModCount();
+    }
+  }
+
   async function submitSettings() {
     const f = dialog.form;
     const ram = Number(f.memory_mb.trim());
@@ -575,7 +628,7 @@
       if (nick) nick = null;
       else if (dialog) dialog = null;
       else if (menu) menu = null;
-    } else if (e.key === "Enter" && dialog && dialog.kind !== "change" && !(dialog.kind === "edit" && dialog.tab !== "version" && dialog.tab !== "settings")) {
+    } else if (e.key === "Enter" && dialog && !["change", "speed"].includes(dialog.kind) && !(dialog.kind === "edit" && dialog.tab !== "version" && dialog.tab !== "settings")) {
       e.preventDefault();
       ({ add: submitAdd, edit: submitEdit, settings: submitSettings })[dialog.kind]();
     }
@@ -619,7 +672,7 @@
       listen("update-progress", (e) => (updating.percent = e.payload)),
       listen("install-progress", (e) => {
         const [done, total, title] = e.payload;
-        if (dialog?.kind === "change" && dialog.busy) dialog.busy = `${done + 1}/${total}: ${title}`;
+        if (["change", "speed"].includes(dialog?.kind) && dialog.busy) dialog.busy = `${done + 1}/${total}: ${title}`;
       }),
       listen("game-log", (e) => addLog(e.payload)),
       listen("game-started", (e) => {
@@ -900,6 +953,7 @@
             <div class="gap"></div>
             <button class="full" onclick={() => openEdit()}><Icon name="edit" size={16} /> {t("Edit profile…", "Edytuj profil…")}</button>
             <button class="full" onclick={() => openDownloader()}><Icon name="box" size={16} /> {t("Get mods and packs…", "Pobierz mody i paczki…")}</button>
+            <button class="full" onclick={() => openSpeed()}><Icon name="bolt" size={16} /> {t("Speed up the game…", "Przyspiesz grę…")}</button>
             <button class="full" onclick={() => openFolder(data.selected)}><Icon name="folder" size={16} /> {t("Profile folder", "Folder profilu")}</button>
             <button class="full" onclick={copyProfile}><Icon name="copy" size={16} /> {t("Copy profile", "Kopiuj profil")}</button>
             <button
@@ -1122,6 +1176,7 @@
         {:else if dialog.tab === "mods"}
           <div class="list-bar">
             <button class="primary" onclick={() => openDownloader("mod", dialog.pid)}>{t("Get mods…", "Pobierz mody…")}</button>
+            <button onclick={() => openSpeed(dialog.pid)}>{t("Speed up the game…", "Przyspiesz grę…")}</button>
             <button onclick={() => openFolder(dialog.pid, "mods")}>{t("Mods folder", "Folder mods")}</button>
           </div>
           {#if data.profiles[dialog.pid]?.loader === "vanilla"}
@@ -1186,6 +1241,38 @@
           <label class="check"><input type="checkbox" bind:checked={dialog.backup} disabled={!!dialog.busy} /> {t("Copy the profile first (worlds and mods)", "Najpierw zrób kopię profilu (światy i mody)")}</label>
         {/if}
         {#if dialog.busy}<p class="muted">{dialog.busy}</p>{/if}
+      {:else if dialog.kind === "speed"}
+        <h2>{t("Speed up the game", "Przyspiesz grę")}</h2>
+        <p>{data.profiles[dialog.pid]?.name} <span class="muted">· {versionLabel(data.profiles[dialog.pid])}</span></p>
+        {#if dialog.report}
+          {@const rep = dialog.report}
+          <div class="change">
+            {#if dialog.copied}<p>{t("Created the profile", "Utworzono profil")} „{dialog.copied}”. {t("The original one is unchanged.", "Oryginalny pozostał bez zmian.")}</p>{/if}
+            {#if rep.installed.length}<p class="okmsg">✓ {t("Installed", "Zainstalowano")}: {rep.installed.join(", ")}</p>{/if}
+            {#if rep.dependencies.length}<p class="okmsg">{t("Also added, because they are required", "Dodano też, bo są wymagane")}: {rep.dependencies.join(", ")}</p>{/if}
+            {#each rep.failed as f}<p class="error"><b>{f.title}</b>: {f.error}</p>{/each}
+            {#if rep.problems.length}<p class="error">{t("Some mods may still cause trouble. Open Mods → Installed → Check mods.", "Niektóre mody mogą nadal sprawiać kłopoty. Otwórz Mody → Zainstalowane → Sprawdź mody.")} ({[...new Set(rep.problems.map((x) => x.title))].join(", ")})</p>{/if}
+          </div>
+        {:else if dialog.plan}
+          <div class="change">
+            {#if dialog.plan.add.length}
+              <ul class="speed">
+                {#each dialog.plan.add as m (m.id)}<li><b>{m.title}</b> <span class="muted">{SPEED_INFO[m.title]?.()}</span></li>{/each}
+              </ul>
+              <p class="muted">{t("They do not change the rules of the game. You can disable or remove them like any other mod.", "Nie zmieniają zasad gry. Możesz je wyłączyć albo usunąć jak każdy inny mod.")}</p>
+            {:else if dialog.plan.have.length}
+              <p class="okmsg">✓ {t("This profile already has everything that fits it.", "Ten profil ma już wszystko, co do niego pasuje.")}</p>
+            {:else}
+              <p>{t("There are no such mods for this Minecraft version and mod loader.", "Nie ma takich modów dla tej wersji Minecrafta i loadera.")}</p>
+            {/if}
+            {#if dialog.plan.have.length}<p class="muted">{t("Already in the profile", "Już w profilu")}: {[...new Set(dialog.plan.have)].join(", ")}</p>{/if}
+            {#if dialog.plan.none.length && (dialog.plan.add.length || dialog.plan.have.length)}<p class="muted">{t("No version for this profile", "Brak wersji dla tego profilu")}: {dialog.plan.none.join(", ")}</p>{/if}
+            {#if dialog.vanilla && dialog.plan.add.length}<p>{t("Mods need Fabric, so the launcher will make a copy of this profile with its worlds. The original stays unchanged.", "Mody wymagają Fabric, więc launcher zrobi kopię tego profilu razem ze światami. Oryginał pozostanie bez zmian.")}</p>{/if}
+          </div>
+        {:else if !dialog.error}
+          <p class="muted">{t("Checking which mods fit this profile…", "Sprawdzam, które mody pasują do profilu…")}</p>
+        {/if}
+        {#if dialog.busy}<p class="muted">{dialog.busy}</p>{/if}
       {:else}
         <h2>{t("Launcher settings", "Ustawienia launchera")}</h2>
         <label>{t("Language", "Język")}
@@ -1213,6 +1300,13 @@
       <div class="row end">
         {#if dialog.kind === "edit" && (dialog.tab === "mods" || dialog.tab === "packs")}
           <button onclick={() => (dialog = null)}>{t("Close", "Zamknij")}</button>
+        {:else if dialog.kind === "speed"}
+          {#if dialog.plan?.add.length && !dialog.report}
+            <button onclick={() => (dialog = null)} disabled={!!dialog.busy}>{t("Cancel", "Anuluj")}</button>
+            <button class="primary" onclick={applySpeed} disabled={!!dialog.busy}>{dialog.vanilla ? t("Copy and install", "Zrób kopię i zainstaluj") : t("Install", "Zainstaluj")}</button>
+          {:else}
+            <button class="primary" onclick={() => (dialog = null)}>{t("Close", "Zamknij")}</button>
+          {/if}
         {:else if dialog.kind === "change"}
           {#if dialog.report}
             <button class="primary" onclick={() => (dialog = null)}>{t("Done", "Gotowe")}</button>
@@ -1453,6 +1547,8 @@
   .item-title.off { color: var(--muted); text-decoration: line-through; }
   .small-btn { padding: 4px 10px; font-size: 12px; }
   .okmsg { color: var(--green); }
+  .speed { margin: 8px 0; padding-left: 18px; line-height: 1.8; font-size: 14px; }
+  .speed li::marker { color: var(--green); }
   .change { max-height: 42vh; overflow: auto; line-height: 1.45; font-size: 13px; }
   .change p { margin: 8px 0; overflow-wrap: anywhere; }
 </style>

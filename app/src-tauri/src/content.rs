@@ -759,6 +759,66 @@ pub async fn update_mods(game_dir: &Path, game_version: &str, loader: &str, prog
 }
 
 /// Wlaczony plik danego projektu, wedlug indeksu i zawartosci folderu.
+/// Mody przyspieszajace gre: (projekt na Modrinth, nazwa, id modow, ktore robia to samo).
+/// Kilka projektow w grupie to zamienniki; wygrywa pierwszy, ktory ma wersje dla profilu.
+const SPEED: &[(&[(&str, &str)], &[&str])] = &[
+    (&[("AANobbMI", "Sodium"), ("sk9rgfiA", "Embeddium")], &["sodium", "embeddium", "rubidium", "optifine", "optifabric"]),
+    (&[("gvQqBUqZ", "Lithium")], &["lithium", "radium", "canary"]),
+    (&[("uXXizFIs", "FerriteCore")], &["ferritecore"]),
+    (&[("5ZwdcRci", "ImmediatelyFast")], &["immediatelyfast"]),
+    (&[("NNAgCjsB", "Entity Culling")], &["entityculling"]),
+];
+
+#[derive(Serialize, Default, Debug)]
+pub struct SpeedPlan {
+    pub add: Vec<Hit>,
+    /// Juz sa w profilu (takze wylaczone przez gracza) albo jest mod, ktory je zastepuje.
+    pub have: Vec<String>,
+    /// Bez wersji dla tej gry i loadera.
+    pub none: Vec<String>,
+}
+
+pub async fn speed_plan(game_dir: &Path, game_version: &str, loader: &str) -> Result<SpeedPlan, String> {
+    let client = crate::net::client()?;
+    let loaders = mr_loaders(loader);
+    let mut present: HashMap<String, String> = HashMap::new(); // id moda albo projektu -> nazwa w profilu
+    for m in list_mods(game_dir) {
+        let path = game_dir.join("mods").join(&m.file);
+        for id in jar::info(&path, loader).map(|i| i.ids).unwrap_or_default() {
+            present.insert(id, m.title.clone());
+        }
+        let name = m.file.to_lowercase();
+        for special in ["optifine", "optifabric"].iter().filter(|x| name.contains(**x)) {
+            present.insert(special.to_string(), m.title.clone()); // OptiFine nie opisuje sie jak zwykly mod
+        }
+        present.insert(m.id, m.title);
+    }
+    let checks = SPEED.iter().map(|(projects, same)| {
+        let (client, loaders, present) = (&client, &loaders, &present);
+        async move {
+            let have = same.iter().copied().chain(projects.iter().map(|p| p.0)).find_map(|id| present.get(id));
+            if let Some(title) = have {
+                return Ok((None, Some(title.clone())));
+            }
+            for (id, title) in projects.iter() {
+                if modrinth_pick(client, id, loaders, game_version).await?.is_some() {
+                    return Ok((Some(Hit { source: "modrinth".into(), id: id.to_string(), title: title.to_string(), ..Default::default() }), None));
+                }
+            }
+            Ok::<_, String>((None, None))
+        }
+    });
+    let mut plan = SpeedPlan::default();
+    for (found, (projects, _)) in futures::future::join_all(checks).await.into_iter().zip(SPEED) {
+        match found? {
+            (Some(hit), _) => plan.add.push(hit),
+            (_, Some(title)) => plan.have.push(title),
+            _ => plan.none.push(projects[0].1.to_string()),
+        }
+    }
+    Ok(plan)
+}
+
 fn installed_file(place: &Place, source: &str, id: &str) -> Option<(String, Value)> {
     load_index(&place.index)
         .into_iter()
@@ -1488,6 +1548,38 @@ mod tests {
         assert!(r.disabled.is_empty() && list_mods(&game).iter().all(|m| m.enabled));
         assert_eq!(check_mods(&game, "fabric", "1.20.1"), vec![]);
         std::fs::remove_dir_all(&game).unwrap();
+    }
+
+    #[test]
+    #[ignore]
+    fn live_speed() {
+        let run = |mc: &str, loader: &str, before: &[&str]| {
+            let game = temp(&format!("szybkosc-{mc}-{loader}"));
+            let place = Place::new("mod", &game, None).unwrap();
+            std::fs::create_dir_all(&place.dir).unwrap();
+            for f in before {
+                std::fs::write(place.dir.join(f), b"x").unwrap();
+            }
+            let plan = || tauri::async_runtime::block_on(speed_plan(&game, mc, loader)).unwrap();
+            let first = plan();
+            let r = tauri::async_runtime::block_on(install_many(&first.add, "mod", &place, mc, loader, |_, _| {})).unwrap();
+            let names: Vec<_> = first.add.iter().map(|h| h.title.clone()).collect();
+            println!("{mc} {loader}: {names:?}, sa {:?}, brak {:?}, dodatkowo {:?}", first.have, first.none, r.dependencies);
+            assert!(r.failed.is_empty(), "{r:?}");
+            if before.is_empty() {
+                assert_eq!(check_mods(&game, loader, mc), vec![]);
+            }
+            let again = plan();
+            assert!(again.add.is_empty() && again.have.len() == first.add.len() + first.have.len(), "{again:?}");
+            std::fs::remove_dir_all(&game).unwrap();
+            names
+        };
+        assert_eq!(run("26.4.1", "fabric", &[]).len(), 5);
+        assert!(run("1.20.1", "forge", &[]).contains(&"Embeddium".to_string()));
+        assert!(run("1.21.1", "neoforge", &[]).contains(&"Sodium".to_string()));
+        assert!(run("1.20.1", "quilt", &[]).contains(&"Sodium".to_string()));
+        assert!(!run("1.20.1", "forge", &["OptiFine_1.20.1_HD_U_I6.jar"]).contains(&"Embeddium".to_string()));
+        assert_eq!(run("1.8.9", "forge", &[]), ["Entity Culling"]);
     }
 
     #[test]

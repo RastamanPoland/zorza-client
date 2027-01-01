@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.11.3",
+    "date": "2027-01-01",
+    "en": [
+      "“Speed up the game” button: picks and installs mods that raise FPS in the chosen profile"
+    ],
+    "pl": [
+      "Przycisk „Przyspiesz grę”: dobiera i instaluje mody zwiększające FPS w wybranym profilu"
+    ]
+  },
+  {
     "version": "0.11.2",
     "date": "2026-12-31",
     "en": [

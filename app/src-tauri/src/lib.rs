@@ -360,6 +360,14 @@ async fn item_versions(pid: String, kind: String, hit: content::Hit) -> Result<V
     content::item_versions(&hit, &kind, &version, &loader_of(&p)).await
 }
 
+/// Ktore mody przyspieszajace da sie dodac do profilu. Loader podaje okno, bo czysty Minecraft dostanie kopie z Fabric.
+#[tauri::command]
+async fn speed_plan(pid: String, loader: String) -> Result<content::SpeedPlan, String> {
+    let p = profile_of(&pid)?;
+    let version = concrete_version(p["game_version"].as_str().unwrap_or("latest")).await?;
+    content::speed_plan(&checked_dir(&pid)?, &version, &loader).await
+}
+
 /// Podglad: ktore mody profilu maja wersje dla innej wersji gry albo loadera.
 #[tauri::command]
 async fn match_mods(pid: String, game_version: String, loader: String) -> Result<content::Match, String> {
@@ -660,6 +668,7 @@ pub fn run() {
             item_versions,
             match_mods,
             update_mods,
+            speed_plan,
             check_mods,
             installed_items,
             remove_many,
