@@ -27,6 +27,9 @@ public final class ZorzaScreen extends Screen {
 
     private Page page = Page.ADDONS;
     private Addon open;
+    /** Zakładka „W grze” zamiast „Na ekranie” i pierwszy widoczny rząd kart. */
+    private boolean game;
+    private int row;
     private final List<Spot> spots = new ArrayList<>();
     private Spot dragging;
     private Addon moved;
@@ -93,7 +96,7 @@ public final class ZorzaScreen extends Screen {
             f -> set.accept(Math.clamp(min + Math.round((float) ((Math.clamp((f * (w + 12) - 12) / (w - 12), 0, 1)) * (max - min)) / step) * step, min, max))));
     }
 
-    private void colors(Pen p, float y, String label, int chosen, IntConsumer set) {
+    private void colors(Pen p, float y, String label, int[] list, int chosen, IntConsumer set) {
         p.text(label, sx(36), sy(y), 11, false, Look.TEXT);
         for (int i = 0; i < Look.COLORS.length; i++) {
             int c = i;
@@ -102,7 +105,7 @@ public final class ZorzaScreen extends Screen {
                 box(p, x - 3, y - 12, 24, 24, 12, 0xFFFFFFFF);
                 box(p, x - 1, y - 10, 20, 20, 10, 0xFF151A2C);
             }
-            box(p, x + (i == chosen ? 1 : 0), y - (i == chosen ? 8 : 9), i == chosen ? 16 : 18, i == chosen ? 16 : 18, 9, Look.COLORS[i]);
+            box(p, x + (i == chosen ? 1 : 0), y - (i == chosen ? 8 : 9), i == chosen ? 16 : 18, i == chosen ? 16 : 18, 9, list[i]);
             spot(x - 3, y - 12, 24, 24, () -> set.accept(c));
         }
     }
@@ -126,24 +129,33 @@ public final class ZorzaScreen extends Screen {
             return;
         }
         p.text("Zorza", sx(52), sy(27), 15, true, Look.TEXT);
-        tab(p, W - 200, 84, t("Add-ons", "Dodatki"), Page.ADDONS);
-        tab(p, W - 110, 94, t("Look", "Wygląd"), Page.LOOK);
+        tab(p, W - 298, 96, t("On screen", "Na ekranie"), page == Page.ADDONS && !game, () -> show(false));
+        tab(p, W - 198, 88, t("In game", "W grze"), page == Page.ADDONS && game, () -> show(true));
+        tab(p, W - 106, 90, t("Look", "Wygląd"), page == Page.LOOK, () -> page = Page.LOOK);
         if (page == Page.LOOK) look(p);
         else addons(p);
     }
 
-    private void tab(Pen p, float x, float w, String label, Page to) {
-        boolean on = page == to;
+    private void show(boolean game) {
+        page = Page.ADDONS;
+        this.game = game;
+        row = 0;
+    }
+
+    private void tab(Pen p, float x, float w, String label, boolean on, Runnable click) {
         box(p, x, 15, w, 24, 8, on ? 0x30FFFFFF : over(x, 15, w, 24) ? 0x18FFFFFF : 0);
         p.center(label, sx(x + w / 2), sy(27), 11, true, on ? Look.TEXT : Look.MUTED);
-        spot(x, 15, w, 24, () -> page = to);
+        spot(x, 15, w, 24, click);
     }
 
     private void addons(Pen p) {
         String about = t("Click to turn on or off. The gear opens settings.", "Kliknij, żeby włączyć lub wyłączyć. Kółko zębate otwiera ustawienia.");
-        for (int i = 0; i < Addon.ALL.size(); i++) {
-            Addon a = Addon.ALL.get(i);
-            float w = 126, h = 78, x = 16 + i % 4 * (w + 8), y = 52 + i / 4 * (h + 8);
+        List<Addon> all = Addon.ALL.stream().filter(a -> a.visible != game).toList();
+        int last = lastRow();
+        row = Math.clamp(row, 0, last);
+        for (int i = row * 4; i < Math.min(all.size(), row * 4 + 12); i++) {
+            Addon a = all.get(i);
+            float w = 126, h = 78, x = 16 + i % 4 * (w + 8), y = 52 + (i / 4 - row) * (h + 8);
             boolean over = over(x, y, w, h);
             if (over) about = a.about();
             box(p, x, y, w, h, 10, a.on ? Pen.alpha(Look.accent(), over ? 0.26 : 0.17) : over ? 0x20FFFFFF : 0x12FFFFFF);
@@ -151,7 +163,7 @@ public final class ZorzaScreen extends Screen {
             toggle(p, x + w - 36, y + 12, a.on);
             p.text(p.cut(a.name(), 11, 84 * k), sx(x + 11), sy(y + 59), 11, true, a.on ? Look.TEXT : 0xFFC2C9E6);
             spot(x, y, w, h, () -> a.on = !a.on);
-            if (a.visible) {
+            if (a.gear()) {
                 boolean gear = over(x + w - 30, y + h - 32, 26, 26);
                 if (gear) about = t("Settings: ", "Ustawienia: ") + a.name();
                 if (gear) box(p, x + w - 30, y + h - 32, 26, 26, 8, 0x28FFFFFF);
@@ -163,11 +175,25 @@ public final class ZorzaScreen extends Screen {
             }
         }
         p.text(p.cut(about, 10, 370 * k), sx(18), sy(332), 10, false, Look.MUTED);
-        button(p, W - 156, 319, 140, 26, t("Arrange on screen", "Ustaw na ekranie"), true, () -> page = Page.PLACING);
+        if (last > 0) {
+            float part = 250f * 3 / (last + 3);
+            boolean over = over(W - 15, 52, 14, 250) || dragging != null;
+            box(p, W - 10, 52, 4, 250, 2, 0x18FFFFFF);
+            box(p, W - 10, 52 + (250 - part) * row / last, 4, part, 2, over ? Look.TEXT : 0x80FFFFFF);
+            spots.add(new Spot(sx(W - 15), sy(52), 14 * k, 250 * k, null, f -> row = Math.clamp(Math.round((my - sy(52 + part / 2)) / ((250 - part) * k) * last), 0, last)));
+        }
+        if (!game) button(p, W - 156, 319, 140, 26, t("Arrange on screen", "Ustaw na ekranie"), true, () -> page = Page.PLACING);
     }
+
+    private int lastRow() { return Math.max(0, ((int) Addon.ALL.stream().filter(a -> a.visible != game).count() + 3) / 4 - 3); }
 
     private void addon(Pen p) {
         box(p, 16, 52, W - 32, 112, 12, 0x14FFFFFF);
+        if (!open.visible) {
+            special(p);
+            bottom(p);
+            return;
+        }
         // podgląd w prawdziwym rozmiarze, zmniejszony tylko wtedy, gdy się nie mieści
         open.pen(p);
         float w = open.width(p), h = open.height(p);
@@ -178,9 +204,41 @@ public final class ZorzaScreen extends Screen {
         p.u = k;
         p.smooth = true;
         if (w <= 0) p.center(t("You will see the preview in a world", "Podgląd zobaczysz w świecie"), sx(W / 2f), sy(108), 11, false, Look.MUTED);
-        slider(p, 192, t("Background transparency", "Przezroczystość tła"), 0, 100, 5, () -> open.clear, v -> open.clear = v, v -> v + "%");
-        slider(p, 226, t("Size", "Rozmiar"), 50, 200, 5, () -> open.size, v -> open.size = v, v -> v + "%");
-        colors(p, 262, t("Text color", "Kolor tekstu"), open.color, v -> open.color = v);
+        slider(p, 186, t("Background transparency", "Przezroczystość tła"), 0, 100, 5, () -> open.clear, v -> open.clear = v, v -> v + "%");
+        slider(p, 216, t("Size", "Rozmiar"), 50, 200, 5, () -> open.size, v -> open.size = v, v -> v + "%");
+        colors(p, 250, t("Text color", "Kolor tekstu"), Look.COLORS, open.color, v -> open.color = v);
+        colors(p, 284, t("Background color", "Kolor tła"), BACKS, open.back, v -> open.back = v);
+        bottom(p);
+    }
+
+    private static final int[] BACKS = java.util.stream.IntStream.range(0, Look.COLORS.length).map(i -> i == 0 ? 0xFF2A3048 : Look.back(i)).toArray();
+
+    /** Ustawienia dodatków, które zmieniają samą grę. */
+    private void special(Pen p) {
+        int color = Pen.alpha(open.text(), 1 - open.clear / 100.0);
+        if (open == Addon.ZOOM) {
+            p.center(open.extra + "×", sx(W / 2f), sy(108), 40, true, Look.TEXT);
+            slider(p, 200, t("Zoom strength", "Siła przybliżenia"), open.extraMin, open.extraMax, 1, () -> open.extra, v -> open.extra = v, v -> v + "×");
+            p.text(open.about(), sx(36), sy(236), 10, false, Look.MUTED);
+            return;
+        }
+        if (open == Addon.CROSSHAIR) {
+            Addon.crosshair(p, sx(W / 2f), sy(108));
+            String[] names = {t("Cross", "Krzyżyk"), t("Cross with dot", "Krzyżyk z kropką"), t("Dot", "Kropka"), t("Circle", "Kółko"), t("Letter T", "Litera T")};
+            slider(p, 186, t("Shape", "Kształt"), 0, 4, 1, () -> open.extra, v -> open.extra = v, v -> (v + 1) + "/5");
+            p.center(names[open.extra], sx(W / 2f), sy(152), 10, false, Look.MUTED);
+        } else {
+            float s = 64, x = W / 2f - s / 2, t = 1.6f * open.size / 100f;
+            box(p, x, 76, s, s, 0, 0xFF6B8F4E);
+            for (float[] r : new float[][]{{x, 76, s, t}, {x, 76 + s - t, s, t}, {x, 76 + t, t, s - 2 * t}, {x + s - t, 76 + t, t, s - 2 * t}}) box(p, r[0], r[1], r[2], r[3], 0, color);
+        }
+        float y = open == Addon.CROSSHAIR ? 216 : 190;
+        slider(p, y, open == Addon.CROSSHAIR ? t("Size", "Rozmiar") : t("Thickness", "Grubość"), 50, 300, 10, () -> open.size, v -> open.size = v, v -> v + "%");
+        slider(p, y + 32, t("Transparency", "Przezroczystość"), 0, 90, 5, () -> open.clear, v -> open.clear = v, v -> v + "%");
+        colors(p, y + 66, t("Color", "Kolor"), Look.COLORS, open.color, v -> open.color = v);
+    }
+
+    private void bottom(Pen p) {
         button(p, 16, 319, 150, 26, t("Restore defaults", "Przywróć domyślne"), false, () -> {
             open.resetLook();
             open.resetPlace();
@@ -190,7 +248,7 @@ public final class ZorzaScreen extends Screen {
 
     private void look(Pen p) {
         slider(p, 76, t("Menu transparency", "Przezroczystość menu"), 0, 90, 5, () -> Look.clear, v -> Look.clear = v, v -> v + "%");
-        colors(p, 108, t("Main color", "Kolor główny"), Look.accent, v -> Look.accent = v);
+        colors(p, 108, t("Main color", "Kolor główny"), Look.COLORS, Look.accent, v -> Look.accent = v);
         p.text(t("Smooth font in the game", "Gładka czcionka w grze"), sx(36), sy(142), 11, false, Look.TEXT);
         toggle(p, 210, 135, Look.smooth);
         spot(206, 130, 34, 24, () -> Look.smooth = !Look.smooth);
@@ -199,11 +257,11 @@ public final class ZorzaScreen extends Screen {
         spot(206, 160, 34, 24, () -> Look.title = !Look.title);
         box(p, 24, 194, W - 48, 1, 0, 0x20FFFFFF);
         p.text(t("For all add-ons at once", "Dla wszystkich dodatków naraz"), sx(36), sy(212), 11, true, Look.MUTED);
-        slider(p, 242, t("Background transparency", "Przezroczystość tła"), 0, 100, 5, () -> Addon.FPS.clear, v -> Addon.ALL.forEach(a -> a.clear = v), v -> v + "%");
-        slider(p, 276, t("Size", "Rozmiar"), 50, 200, 5, () -> Addon.FPS.size, v -> Addon.ALL.forEach(a -> a.size = v), v -> v + "%");
+        slider(p, 242, t("Background transparency", "Przezroczystość tła"), 0, 100, 5, () -> Addon.FPS.clear, v -> Addon.ALL.stream().filter(a -> a.visible).forEach(a -> a.clear = v), v -> v + "%");
+        slider(p, 276, t("Size", "Rozmiar"), 50, 200, 5, () -> Addon.FPS.size, v -> Addon.ALL.stream().filter(a -> a.visible).forEach(a -> a.size = v), v -> v + "%");
         button(p, 16, 319, 150, 26, t("Restore defaults", "Przywróć domyślne"), false, () -> {
             Look.reset();
-            Addon.ALL.forEach(Addon::resetLook);
+            Addon.ALL.stream().filter(a -> a.visible).forEach(Addon::resetLook);
         });
     }
 
@@ -299,6 +357,7 @@ public final class ZorzaScreen extends Screen {
     @Override
     public boolean mouseScrolled(double x, double y, double h, double v) {
         aim(x, y);
+        if (page == Page.ADDONS && v != 0) row = Math.clamp(row + (v > 0 ? -1 : 1), 0, lastRow());
         Addon a = page == Page.PLACING ? measure(this::under) : null;
         if (a != null && v != 0) a.size = Math.clamp(a.size + (v > 0 ? 5 : -5), 50, 200);
         return true;

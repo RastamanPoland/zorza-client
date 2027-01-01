@@ -1,8 +1,12 @@
 package pl.zorza.mod.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.Hud;
+import net.minecraft.resources.Identifier;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -20,5 +24,17 @@ abstract class HudMixin {
         if (hud.isHidden() || hud.getDebugOverlay().showDebugScreen() || mc.player == null || mc.gui.screen() instanceof ZorzaScreen) return;
         g.nextStratum();
         Addon.drawAll(g);
+    }
+
+    /** Tylko sam celownik; wskaźnik siły ciosu pod nim rysuje dalej gra. */
+    @WrapOperation(method = "extractCrosshair", at = @At(value = "INVOKE", ordinal = 0, target = "Lnet/minecraft/client/gui/GuiGraphicsExtractor;blitSprite(Lnet/minecraft/client/gui/GuiPipeline;Lnet/minecraft/resources/Identifier;IIII)V"))
+    private void zorza$crosshair(GuiGraphicsExtractor g, GuiPipeline pipeline, Identifier sprite, int x, int y, int w, int h, Operation<Void> original) {
+        if (Addon.CROSSHAIR.on) Addon.crosshair(g);
+        else original.call(g, pipeline, sprite, x, y, w, h);
+    }
+
+    @Inject(method = "extractScoreboardSidebar", at = @At("HEAD"), cancellable = true)
+    private void zorza$scores(GuiGraphicsExtractor g, CallbackInfo ci) {
+        if (Addon.SCORES.on) ci.cancel();
     }
 }

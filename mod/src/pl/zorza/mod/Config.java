@@ -29,7 +29,9 @@ final class Config {
                 a.x = number(o, "x", 0, 1, a.x);
                 a.y = number(o, "y", 0, 1, a.y);
                 a.clear = (int) number(o, "clear", 0, 100, a.clear);
-                a.size = (int) number(o, "size", 50, 200, a.size);
+                a.size = (int) number(o, "size", 50, a.visible ? 200 : 300, a.size);
+                a.back = (int) number(o, "back", 0, Look.COLORS.length - 1, a.back);
+                a.extra = (int) number(o, "extra", a.extraMin, a.extraMax, a.extra);
                 a.color = (int) number(o, "color", 0, Look.COLORS.length - 1, a.color);
             }
         } catch (Exception e) {
@@ -51,9 +53,13 @@ final class Config {
                 if (a.visible) {
                     o.addProperty("x", a.x);
                     o.addProperty("y", a.y);
+                    o.addProperty("back", a.back);
+                }
+                if (a.gear()) {
                     o.addProperty("clear", a.clear);
                     o.addProperty("size", a.size);
                     o.addProperty("color", a.color);
+                    if (a.extraMax > 0) o.addProperty("extra", a.extra);
                 }
                 all.add(a.id, o);
             }

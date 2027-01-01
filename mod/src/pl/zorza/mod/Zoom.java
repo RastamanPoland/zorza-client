@@ -4,8 +4,7 @@ import net.minecraft.client.Minecraft;
 
 /** Płynne przybliżenie po przytrzymaniu klawisza. */
 public final class Zoom {
-    private static final double START = 4;
-    private static double target = START, now = 1;
+    private static double target = 4, now = 1;
     private static long last;
 
     public static boolean held() {
@@ -17,7 +16,7 @@ public final class Zoom {
         double passed = Math.min((time - last) / 1e9, 0.1);
         last = time;
         boolean held = held();
-        if (!held) target = START;
+        if (!held) target = Addon.ZOOM.extra;
         double goal = held ? target : 1;
         now += (goal - now) * (1 - Math.exp(-passed * 18));
         if (Math.abs(goal - now) < 0.005) now = goal;

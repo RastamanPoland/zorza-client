@@ -11,6 +11,9 @@ public final class Look {
     /** Własne menu główne gry. */
     public static boolean title = true;
 
+    /** Kolor tła dodatku: 0 to prawie czarny, reszta to przyciemnione kolory tekstu. */
+    static int back(int i) { return i == 0 ? 0xFF0A0D18 : Pen.mix(COLORS[i], 0xFF0A0D18, 0.5); }
+
     static int accent() { return COLORS[accent]; }
     static void reset() {
         clear = 15;
