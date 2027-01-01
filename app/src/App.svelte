@@ -541,27 +541,61 @@
     }
   }
 
+  // Czysty profil zostaje bez zmian, mody trafiają do kopii z Fabric.
+  async function fabricCopy(d) {
+    if (!d.vanilla) return;
+    d.busy = t("Copying the profile…", "Kopiuję profil…");
+    const p = $state.snapshot(data.profiles[d.pid]);
+    const name = `${p.name.slice(0, 31)} (Fabric)`;
+    const dst = newId(name);
+    await invoke("copy_profile", { src: d.pid, dst });
+    delete p.loader_version;
+    data.profiles[dst] = { ...p, name, loader: "fabric" };
+    data.selected = dst;
+    await invoke("save_profiles", { data: $state.snapshot(data) });
+    d.pid = dst;
+    d.vanilla = false; // przy ponownej próbie nie rób drugiej kopii
+    d.copied = name;
+  }
+
+  // ------------------------------------------------- menu Zorzy w grze
+  async function openIngame(pid = data.selected) {
+    const p = data.profiles[pid];
+    const vanilla = p.loader === "vanilla";
+    dialog = { kind: "ingame", pid, vanilla, state: null, busy: "", done: "", error: "" };
+    const d = dialog;
+    try {
+      d.state = await invoke("ingame_state", { pid, loader: vanilla ? "fabric" : p.loader || "fabric" });
+    } catch (e) {
+      d.error = String(e);
+    }
+  }
+
+  async function setIngame(on) {
+    const d = dialog;
+    if (d.busy) return;
+    if (busyPid === d.pid || runningPid === d.pid) return (d.error = t("Close the game first.", "Najpierw zamknij grę."));
+    d.error = "";
+    try {
+      if (on) await fabricCopy(d);
+      d.busy = on ? t("Installing…", "Instaluję…") : t("Removing…", "Usuwam…");
+      await invoke("ingame_set", { pid: d.pid, on });
+      d.done = on ? "on" : "off";
+    } catch (e) {
+      d.error = String(e);
+    } finally {
+      d.busy = "";
+      refreshModCount();
+    }
+  }
+
   async function applySpeed() {
     const d = dialog;
     if (d.busy) return;
     if (busyPid === d.pid || runningPid === d.pid) return (d.error = t("Close the game first.", "Najpierw zamknij grę."));
     d.error = "";
     try {
-      if (d.vanilla) {
-        // czysty profil zostaje bez zmian, mody trafiają do kopii z Fabric
-        d.busy = t("Copying the profile…", "Kopiuję profil…");
-        const p = $state.snapshot(data.profiles[d.pid]);
-        const name = `${p.name.slice(0, 31)} (Fabric)`;
-        const dst = newId(name);
-        await invoke("copy_profile", { src: d.pid, dst });
-        delete p.loader_version;
-        data.profiles[dst] = { ...p, name, loader: "fabric" };
-        data.selected = dst;
-        await invoke("save_profiles", { data: $state.snapshot(data) });
-        d.pid = dst;
-        d.vanilla = false; // przy ponownej próbie nie rób drugiej kopii
-        d.copied = name;
-      }
+      await fabricCopy(d);
       d.busy = t("Installing…", "Instaluję…");
       d.report = await invoke("install_many", { pid: d.pid, kind: "mod", hits: $state.snapshot(d.plan.add), world: null });
     } catch (e) {
@@ -647,7 +681,7 @@
       if (nick) nick = null;
       else if (dialog) dialog = null;
       else if (menu) menu = null;
-    } else if (e.key === "Enter" && dialog && !["change", "speed"].includes(dialog.kind) && !(dialog.kind === "edit" && dialog.tab !== "version" && dialog.tab !== "settings")) {
+    } else if (e.key === "Enter" && dialog && !["change", "speed", "ingame"].includes(dialog.kind) && !(dialog.kind === "edit" && dialog.tab !== "version" && dialog.tab !== "settings")) {
       e.preventDefault();
       ({ add: submitAdd, edit: submitEdit, settings: submitSettings })[dialog.kind]();
     }
@@ -992,6 +1026,7 @@
             <button class="full" onclick={() => openEdit()}><Icon name="edit" size={16} /> {t("Edit profile…", "Edytuj profil…")}</button>
             <button class="full" onclick={() => openDownloader()}><Icon name="box" size={16} /> {t("Get mods and packs…", "Pobierz mody i paczki…")}</button>
             <button class="full" onclick={() => openSpeed()}><Icon name="bolt" size={16} /> {t("Speed up the game…", "Przyspiesz grę…")}</button>
+            <button class="full" onclick={() => openIngame()}><Icon name="shift" size={16} /> {t("In-game menu…", "Menu w grze…")}</button>
             <button class="full" onclick={() => openFolder(data.selected)}><Icon name="folder" size={16} /> {t("Profile folder", "Folder profilu")}</button>
             <button class="full" onclick={copyProfile}><Icon name="copy" size={16} /> {t("Copy profile", "Kopiuj profil")}</button>
             <button
@@ -1279,6 +1314,24 @@
           <label class="check"><input type="checkbox" bind:checked={dialog.backup} disabled={!!dialog.busy} /> {t("Copy the profile first (worlds and mods)", "Najpierw zrób kopię profilu (światy i mody)")}</label>
         {/if}
         {#if dialog.busy}<p class="muted">{dialog.busy}</p>{/if}
+      {:else if dialog.kind === "ingame"}
+        <h2>{t("In-game menu", "Menu w grze")}</h2>
+        <p>{data.profiles[dialog.pid]?.name} <span class="muted">· {versionLabel(data.profiles[dialog.pid])}</span></p>
+        <div class="change">
+          {#if dialog.done === "on"}
+            {#if dialog.copied}<p>{t("Created the profile", "Utworzono profil")} „{dialog.copied}”. {t("The original one is unchanged.", "Oryginalny pozostał bez zmian.")}</p>{/if}
+            <p class="okmsg">✓ {t("Ready. Start the game, enter a world and press Right Shift.", "Gotowe. Uruchom grę, wejdź do świata i wciśnij prawy Shift.")}</p>
+          {:else if dialog.done === "off"}
+            <p class="okmsg">✓ {t("Removed from this profile.", "Usunięto z tego profilu.")}</p>
+          {:else}
+            <p>{t("Press Right Shift in the game to open the Zorza menu. Every add-on can be turned on, moved and restyled.", "Prawy Shift otwiera w grze menu Zorzy. Każdy dodatek można włączyć, przesunąć i zmienić jego wygląd.")}</p>
+            <p class="muted">{t("FPS, ping, click speed, coordinates, biome, keys, armor, effects, clock, play time, zoom and auto sprint. It also gives the game a new main menu, which you can turn off under Look.", "FPS, ping, kliknięcia, współrzędne, biom, klawisze, zbroja, mikstury, zegar, czas gry, przybliżenie i auto sprint. Dodaje też nowe menu główne gry, które wyłączysz w zakładce Wygląd.")}</p>
+            {#if dialog.state?.installed}<p class="okmsg">✓ {t("This profile already has it.", "Ten profil już je ma.")}</p>{/if}
+            {#if dialog.state && !dialog.state.fits}<p class="error">{t("For now it works on Minecraft 26.4.1 with Fabric, so it does not fit this profile.", "Na razie działa na Minecrafcie 26.4.1 z Fabric, więc do tego profilu nie pasuje.")}</p>
+            {:else if dialog.state && dialog.vanilla}<p>{t("Mods need Fabric, so the launcher will make a copy of this profile with its worlds. The original stays unchanged.", "Mody wymagają Fabric, więc launcher zrobi kopię tego profilu razem ze światami. Oryginał pozostanie bez zmian.")}</p>{/if}
+          {/if}
+        </div>
+        {#if dialog.busy}<p class="muted">{dialog.busy}</p>{/if}
       {:else if dialog.kind === "speed"}
         <h2>{t("Speed up the game", "Przyspiesz grę")}</h2>
         <p>{data.profiles[dialog.pid]?.name} <span class="muted">· {versionLabel(data.profiles[dialog.pid])}</span></p>
@@ -1338,6 +1391,13 @@
       <div class="row end">
         {#if dialog.kind === "edit" && (dialog.tab === "mods" || dialog.tab === "packs")}
           <button onclick={() => (dialog = null)}>{t("Close", "Zamknij")}</button>
+        {:else if dialog.kind === "ingame"}
+          <button onclick={() => (dialog = null)} disabled={!!dialog.busy}>{t("Close", "Zamknij")}</button>
+          {#if !dialog.done && dialog.state?.installed}
+            <button class="danger" onclick={() => setIngame(false)} disabled={!!dialog.busy}>{t("Remove", "Usuń")}</button>
+          {:else if !dialog.done && dialog.state?.fits}
+            <button class="primary" onclick={() => setIngame(true)} disabled={!!dialog.busy}>{dialog.vanilla ? t("Copy and add", "Zrób kopię i dodaj") : t("Add to profile", "Dodaj do profilu")}</button>
+          {/if}
         {:else if dialog.kind === "speed"}
           {#if dialog.plan?.add.length && !dialog.report}
             <button onclick={() => (dialog = null)} disabled={!!dialog.busy}>{t("Cancel", "Anuluj")}</button>
@@ -1370,6 +1430,8 @@
   .app { position: relative; display: flex; height: 100%; overflow: hidden; }
   .sky { position: absolute; inset: 0; z-index: 0; pointer-events: none;
     background: radial-gradient(120% 80% at 70% -10%, #13234a 0%, #0a0f24 45%, var(--bg) 80%); }
+  /* góra okna przechodzi płynnie w pasek tytułu (ten sam kolor co w lib.rs) */
+  .sky::after { content: ""; position: absolute; inset: 0 0 auto; height: 90px; background: linear-gradient(#0a0e1a, transparent); }
   .stars { position: absolute; inset: 0; opacity: 0.55;
     background-image:
       radial-gradient(1px 1px at 12% 18%, #fff 50%, transparent 51%), radial-gradient(1px 1px at 28% 8%, #cfe 50%, transparent 51%),

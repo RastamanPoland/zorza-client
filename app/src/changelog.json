@@ -1,14 +1,20 @@
 [
   {
     "version": "0.11.4",
-    "date": "2027-01-01",
+    "date": "2027-01-02",
     "en": [
+      "New in-game menu under Right Shift (Minecraft 26.4.1 with Fabric): FPS, keys, armor, effects, zoom and more. Add it with “In-game menu” in the profile",
+      "New Minecraft main menu with the northern lights (part of the in-game menu, can be turned off)",
       "“Speed up the game” also adds Mod Menu (Fabric and Quilt), so you can see your mods in the game menu",
-      "New look for the questions before removing profiles, mods and accounts"
+      "New look for the questions before removing profiles, mods and accounts",
+      "Dark window title bar"
     ],
     "pl": [
+      "Nowe menu w grze pod prawym Shiftem (Minecraft 26.4.1 z Fabric): FPS, klawisze, zbroja, mikstury, przybliżenie i więcej. Dodasz je przyciskiem „Menu w grze” w profilu",
+      "Nowe menu główne Minecrafta z zorzą (razem z menu w grze, można je wyłączyć)",
       "„Przyspiesz grę” dodaje też Mod Menu (Fabric i Quilt), żeby w menu gry było widać listę modów",
-      "Nowy wygląd pytań przed usunięciem profilu, moda i konta"
+      "Nowy wygląd pytań przed usunięciem profilu, moda i konta",
+      "Ciemny pasek okna"
     ]
   },
   {

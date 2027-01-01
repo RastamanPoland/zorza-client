@@ -1,0 +1,1 @@
+{ "schemaVersion": 1, "id": "zorza-test", "version": "1", "environment": "client", "entrypoints": { "client": ["pl.zorza.test.Test"] }, "depends": { "zorza": "*" } }

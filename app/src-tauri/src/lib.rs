@@ -17,6 +17,8 @@ use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+#[cfg(windows)]
+use tauri::Manager;
 use tauri::{AppHandle, Emitter, State};
 
 use auth::{AuthState, PublicAccount};
@@ -30,9 +32,14 @@ pub(crate) fn user_agent() -> String {
 
 /// Ten sam folder co w wersji w Pythonie, zeby profile, mody i logowanie byly wspolne.
 pub fn root_dir() -> PathBuf {
+    if cfg!(any(test, debug_assertions)) {
+        if let Some(dir) = std::env::var_os("ZORZA_DATA_DIR") {
+            return PathBuf::from(dir);
+        }
+    }
     if cfg!(test) {
         // testy nigdy nie dotykaja danych gracza
-        return std::env::var_os("ZORZA_DATA_DIR").map_or_else(|| std::env::temp_dir().join("zorza-test"), PathBuf::from);
+        return std::env::temp_dir().join("zorza-test");
     }
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
     if cfg!(target_os = "windows") {
@@ -368,6 +375,26 @@ async fn speed_plan(pid: String, loader: String) -> Result<content::SpeedPlan, S
     content::speed_plan(&checked_dir(&pid)?, &version, &loader).await
 }
 
+/// Menu Zorzy w grze: czy pasuje do profilu i czy juz w nim jest.
+#[tauri::command]
+async fn ingame_state(pid: String, loader: String) -> Result<Value, String> {
+    let p = profile_of(&pid)?;
+    let version = concrete_version(p["game_version"].as_str().unwrap_or("latest")).await?;
+    Ok(serde_json::json!({"fits": content::ingame_fits(&version, &loader), "installed": content::ingame_installed(&checked_dir(&pid)?), "version": version}))
+}
+
+#[tauri::command]
+async fn ingame_set(pid: String, on: bool, game_state: State<'_, GameState>) -> Result<(), String> {
+    not_running(&game_state, &pid)?;
+    let dir = checked_dir(&pid)?;
+    if !on {
+        return content::remove_ingame(&dir);
+    }
+    let p = profile_of(&pid)?;
+    let version = concrete_version(p["game_version"].as_str().unwrap_or("latest")).await?;
+    content::install_ingame(&dir, &version, &loader_of(&p)).await
+}
+
 /// Podglad: ktore mody profilu maja wersje dla innej wersji gry albo loadera.
 #[tauri::command]
 async fn match_mods(pid: String, game_version: String, loader: String) -> Result<content::Match, String> {
@@ -629,12 +656,32 @@ fn stop_game(game_state: State<'_, GameState>) -> Result<(), String> {
     }
 }
 
+/// Pasek okna w kolorze launchera (Windows 11; starszy Windows zostaje przy zwyklym ciemnym pasku).
+#[cfg(windows)]
+fn dark_title_bar(window: &tauri::WebviewWindow) {
+    use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR};
+    let Ok(hwnd) = window.hwnd() else { return };
+    // kolory w kolejnosci 0x00BBGGRR
+    for (what, color) in [(DWMWA_CAPTION_COLOR, 0x001A_0E0A_u32), (DWMWA_TEXT_COLOR, 0x00C7_A39A), (DWMWA_BORDER_COLOR, 0x0042_2A20)] {
+        unsafe { DwmSetWindowAttribute(hwnd.0 as _, what as u32, std::ptr::from_ref(&color).cast(), 4) };
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     i18n::set_language(profiles::load_config()["language"].as_str().unwrap_or("en"));
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .setup(|app| {
+            #[cfg(windows)]
+            if let Some(window) = app.get_webview_window("main") {
+                dark_title_bar(&window);
+            }
+            #[cfg(not(windows))]
+            let _ = app;
+            Ok(())
+        })
         .manage(AuthState::default())
         .manage(GameState::default())
         .manage(updates::UpdateState::default())
@@ -669,6 +716,8 @@ pub fn run() {
             match_mods,
             update_mods,
             speed_plan,
+            ingame_state,
+            ingame_set,
             check_mods,
             installed_items,
             remove_many,

@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "zorza",
+  "version": "0.1.0",
+  "name": "Zorza",
+  "description": "In-game menu of Zorza Client: press Right Shift.",
+  "authors": ["RastamanPoland"],
+  "contact": { "sources": "https://github.com/RastamanPoland/zorza-client" },
+  "icon": "assets/zorza/icon.png",
+  "environment": "client",
+  "entrypoints": { "client": ["pl.zorza.mod.Zorza"] },
+  "mixins": ["zorza.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.20.0",
+    "minecraft": "~26.4.1",
+    "fabric-key-mapping-api-v1": "*",
+    "fabric-lifecycle-events-v1": "*",
+    "fabric-resource-loader-v1": "*"
+  }
+}

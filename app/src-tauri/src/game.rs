@@ -987,6 +987,7 @@ pub async fn prepare(cfg: &LaunchCfg, account: &Account, game_dir: &Path, rep: &
         format!(" + {} {}", l[0].as_str().unwrap_or_default(), l[1].as_str().unwrap_or_default())
     });
     rep.status(&format!("Minecraft {mc}{}", loader.unwrap_or_default()));
+    crate::content::sync_ingame(game_dir, &mc, &cfg.loader)?;
     let (mut tasks, classpath, natives) = collect_libraries(&v);
     let client_dl = &v["downloads"]["client"];
     tasks.push(Task {
@@ -1101,6 +1102,9 @@ mod tests {
                 let r = tauri::async_runtime::block_on(crate::content::install_many(&plan.add, "mod", &place, version, loader, |_, _| {})).unwrap();
                 println!("mody: {:?} + {:?}", r.installed, r.dependencies);
             }
+            if std::env::var("ZORZA_TEST_INGAME").is_ok() {
+                tauri::async_runtime::block_on(crate::content::install_ingame(&dir, version, loader)).unwrap();
+            }
             let cmd = match tauri::async_runtime::block_on(prepare(&cfg, &account, &dir, &Quiet)) {
                 Ok(c) => c,
                 Err(e) => { println!("BLAD {e}"); bad.push(item.to_string()); continue; }
@@ -1110,7 +1114,8 @@ mod tests {
             let mut child = cmd.command(&dir).stdout(file.try_clone().unwrap()).stderr(file).spawn().unwrap();
             let start = std::time::Instant::now();
             let mut exited = None;
-            while start.elapsed().as_secs() < 25 && exited.is_none() {
+            let limit = std::env::var("ZORZA_TEST_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(25);
+            while start.elapsed().as_secs() < limit && exited.is_none() {
                 std::thread::sleep(std::time::Duration::from_millis(300));
                 exited = child.try_wait().unwrap();
             }

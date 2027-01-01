@@ -354,7 +354,7 @@
             <input type="checkbox" checked={!!marked[m.file]} disabled={installing} onchange={() => { marked[m.file] = !marked[m.file]; confirming = false; }} aria-label={m.title} />
             <div class="rtext grow">
               <div class="rtitle clip">{m.title}{#if !m.enabled}<span class="muted">{" · "}{t("disabled", "wyłączony")}</span>{/if}</div>
-              <div class="muted clip">{m.source === "manual" ? t("added by hand", "dodany ręcznie") : m.source === "modrinth" ? "Modrinth" : "CurseForge"} · {m.version || m.base}</div>
+              <div class="muted clip">{m.source === "manual" ? t("added by hand", "dodany ręcznie") : m.source === "zorza" ? "Zorza Client" : m.source === "modrinth" ? "Modrinth" : "CurseForge"} · {m.version || m.base}</div>
             </div>
             {#if kind === "mod"}<button class="small-btn" onclick={() => toggle(m)} disabled={installing}>{m.enabled ? t("Disable", "Wyłącz") : t("Enable", "Włącz")}</button>{/if}
           </div>

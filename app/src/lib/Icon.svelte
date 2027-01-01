@@ -18,6 +18,7 @@
     trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
     download: "M12 4v11M7 10.5l5 5 5-5M4 20h16",
     news: "M5 4h14v16H5zM8.5 8.5h7M8.5 12h7M8.5 15.5h4",
+    shift: "M12 4 4 12h4v7h8v-7h4L12 4z",
     bolt: "M13 3 5 13.5h6L10 21l9-11h-6.5L13 3z",
     chevron: "M7 10l5 5 5-5",
     user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0",

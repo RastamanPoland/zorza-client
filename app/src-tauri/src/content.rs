@@ -685,7 +685,8 @@ pub async fn match_mods(game_dir: &Path, game_version: &str, loader: &str) -> Re
     let mut known: Vec<(InstalledFile, Hit)> = Vec::new();
     let mut other: HashMap<String, InstalledFile> = HashMap::new();
     // wylaczone przez gracza zostawiamy w spokoju, wylaczone przez poprzednia zmiane wersji probujemy przywrocic
-    for m in list_mods(game_dir).into_iter().filter(|m| m.enabled || index.get(&m.base).is_some_and(|i| i["auto_off"] == true)) {
+    // nasz wlasny mod obsluguje sync_ingame
+    for m in list_mods(game_dir).into_iter().filter(|m| m.source != "zorza").filter(|m| m.enabled || index.get(&m.base).is_some_and(|i| i["auto_off"] == true)) {
         if m.source == "manual" {
             let data = std::fs::read(game_dir.join("mods").join(&m.file)).map_err(|e| e.to_string())?;
             other.insert(crate::net::sha1_hex(&data), m);
@@ -742,6 +743,7 @@ pub async fn match_mods(game_dir: &Path, game_version: &str, loader: &str) -> Re
 
 /// Podmienia mody na wersje dla podanej gry, a te bez takiej wersji wylacza (nie usuwa).
 pub async fn update_mods(game_dir: &Path, game_version: &str, loader: &str, progress: impl Fn(usize, usize, &str)) -> Result<Report, String> {
+    sync_ingame(game_dir, game_version, loader)?;
     let plan = match_mods(game_dir, game_version, loader).await?;
     let index_path = mods_index(game_dir);
     let mut index = load_index(&index_path);
@@ -759,6 +761,78 @@ pub async fn update_mods(game_dir: &Path, game_version: &str, loader: &str, prog
 }
 
 /// Wlaczony plik danego projektu, wedlug indeksu i zawartosci folderu.
+/// Wlasny mod z menu pod prawym Shiftem (kod w folderze mod, budowany przez mod/build.mjs).
+const INGAME: &[u8] = include_bytes!("../assets/zorza-mod.jar");
+const INGAME_FILE: &str = "zorza-mod.jar";
+const INGAME_VERSION: &str = "0.1.0";
+
+/// Zgodne z "minecraft": "~26.4.1" w mod/res/fabric.mod.json.
+pub fn ingame_fits(game_version: &str, loader: &str) -> bool {
+    loader == "fabric" && game_version.strip_prefix("26.4.").and_then(|n| n.parse::<u32>().ok()).is_some_and(|n| n >= 1)
+}
+
+pub fn ingame_installed(game_dir: &Path) -> bool {
+    mod_paths(game_dir, INGAME_FILE).is_ok_and(|(_, on, off)| on.exists() || off.exists())
+}
+
+fn write_ingame(game_dir: &Path) -> Result<(), String> {
+    let (_, on, off) = mod_paths(game_dir, INGAME_FILE)?;
+    std::fs::create_dir_all(game_dir.join("mods")).map_err(|e| e.to_string())?;
+    if std::fs::read(&on).ok().as_deref() != Some(INGAME) {
+        std::fs::write(&on, INGAME).map_err(|e| e.to_string())?;
+    }
+    if off.exists() {
+        std::fs::remove_file(&off).map_err(|e| e.to_string())?;
+    }
+    let path = mods_index(game_dir);
+    let mut index = load_index(&path);
+    index.insert(INGAME_FILE.into(), json!({"source": "zorza", "id": "zorza", "title": "Zorza", "version": INGAME_VERSION}));
+    save_index(&path, &index)
+}
+
+/// Dodaje menu Zorzy do profilu, razem z Fabric API, ktorego potrzebuje.
+pub async fn install_ingame(game_dir: &Path, game_version: &str, loader: &str) -> Result<(), String> {
+    if !ingame_fits(game_version, loader) {
+        return Err(tr!("The in-game menu needs Minecraft 26.4.1 with Fabric.", "Menu w grze wymaga Minecrafta 26.4.1 z Fabric."));
+    }
+    let has_api = list_mods(game_dir).iter().any(|m| m.enabled && jar::info(&game_dir.join("mods").join(&m.file), loader).is_some_and(|i| i.ids.iter().any(|id| id == "fabric-api")));
+    if !has_api {
+        let api = Hit { source: "modrinth".into(), id: "P7dR8mSH".into(), title: "Fabric API".into(), ..Default::default() };
+        let report = install_many(&[api], "mod", &Place::new("mod", game_dir, None)?, game_version, loader, |_, _| {}).await?;
+        if let Some(f) = report.failed.first() {
+            return Err(f.error.clone());
+        }
+    }
+    write_ingame(game_dir)
+}
+
+pub fn remove_ingame(game_dir: &Path) -> Result<(), String> {
+    remove_mod(game_dir, INGAME_FILE)
+}
+
+/// Przed startem gry: nowy launcher podmienia stary mod, a w niepasujacej wersji gry go wylacza, bo inaczej gra by nie ruszyla.
+/// Wylaczonego przez gracza nie rusza.
+pub fn sync_ingame(game_dir: &Path, game_version: &str, loader: &str) -> Result<(), String> {
+    let (_, on, off) = mod_paths(game_dir, INGAME_FILE)?;
+    let path = mods_index(game_dir);
+    let mut index = load_index(&path);
+    let ours = index.get(INGAME_FILE).is_some_and(|i| i["source"] == "zorza");
+    let auto_off = index.get(INGAME_FILE).is_some_and(|i| i["auto_off"] == true);
+    if !ours || !on.exists() && !(off.exists() && auto_off) {
+        return Ok(());
+    }
+    if ingame_fits(game_version, loader) {
+        return write_ingame(game_dir);
+    }
+    if on.exists() {
+        let _ = std::fs::remove_file(&off);
+        std::fs::rename(&on, &off).map_err(|e| e.to_string())?;
+        index[INGAME_FILE]["auto_off"] = json!(true);
+        save_index(&path, &index)?;
+    }
+    Ok(())
+}
+
 /// Mody przyspieszajace gre: (projekt na Modrinth, nazwa, id modow, ktore robia to samo).
 /// Kilka projektow w grupie to zamienniki; wygrywa pierwszy, ktory ma wersje dla profilu.
 const SPEED: &[(&[(&str, &str)], &[&str])] = &[
@@ -1551,6 +1625,38 @@ mod tests {
         println!("{r:?}");
         assert!(r.disabled.is_empty() && list_mods(&game).iter().all(|m| m.enabled));
         assert_eq!(check_mods(&game, "fabric", "1.20.1"), vec![]);
+        std::fs::remove_dir_all(&game).unwrap();
+    }
+
+    #[test]
+    fn ingame_menu() {
+        for (v, l, ok) in [("26.4.1", "fabric", true), ("26.4.2", "fabric", true), ("26.4", "fabric", false), ("26.5", "fabric", false), ("26.4.1", "neoforge", false), ("1.20.1", "fabric", false)] {
+            assert_eq!(ingame_fits(v, l), ok, "{v} {l}");
+        }
+        // numer i wymagana wersja gry w pliku moda zgadzaja sie z launcherem
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(INGAME)).unwrap();
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name("fabric.mod.json").unwrap(), &mut text).unwrap();
+        let info: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!((s(&info["version"]), s(&info["depends"]["minecraft"])), (INGAME_VERSION.to_string(), "~26.4.1".to_string()));
+
+        let game = temp("menu");
+        let state = || list_mods(&game).iter().map(|m| (m.title.clone(), m.enabled)).collect::<Vec<_>>();
+        sync_ingame(&game, "26.4.1", "fabric").unwrap();
+        assert!(!ingame_installed(&game)); // kto nie chcial, ten nie dostaje
+        write_ingame(&game).unwrap();
+        std::fs::write(game.join("mods").join(INGAME_FILE), b"stary").unwrap();
+        sync_ingame(&game, "26.4.1", "fabric").unwrap();
+        assert_eq!(std::fs::read(game.join("mods").join(INGAME_FILE)).unwrap(), INGAME);
+        sync_ingame(&game, "26.5", "fabric").unwrap();
+        assert_eq!(state(), [("Zorza".to_string(), false)]);
+        sync_ingame(&game, "26.4.2", "fabric").unwrap();
+        assert_eq!(state(), [("Zorza".to_string(), true)]);
+        toggle_mod(&game, INGAME_FILE).unwrap(); // wylaczone recznie zostaje wylaczone
+        sync_ingame(&game, "26.4.1", "fabric").unwrap();
+        assert_eq!(state(), [("Zorza".to_string(), false)]);
+        remove_ingame(&game).unwrap();
+        assert!(state().is_empty() && !ingame_installed(&game));
         std::fs::remove_dir_all(&game).unwrap();
     }
 
