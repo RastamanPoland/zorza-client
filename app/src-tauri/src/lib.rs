@@ -280,7 +280,7 @@ async fn concrete_version(v: &str) -> Result<String, String> {
 }
 
 fn world_dir(pid: &str, world: &str) -> Result<PathBuf, String> {
-    if world.is_empty() || world.contains('/') || world.contains('\\') || world == "." || world == ".." {
+    if world.is_empty() || world.contains('/') || world.contains('\\') || world.contains(':') || world == "." || world == ".." {
         return Err(tr!("Invalid world name", "Nieprawidłowa nazwa świata"));
     }
     let dir = checked_dir(pid)?.join("saves").join(world);
@@ -560,10 +560,15 @@ fn launch_cfg(profile: &Value, cfg: &Value) -> game::LaunchCfg {
     }
 }
 
-fn spawn_reader<R: std::io::Read + Send + 'static>(app: AppHandle, stream: R) {
+/// Stare wersje gry wypisuja token sesji; log bywa wklejany na forach, wiec token z niego znika.
+fn hide_token(line: String, token: &str) -> String {
+    if token.len() < 16 { line } else { line.replace(token, "***") }
+}
+
+fn spawn_reader<R: std::io::Read + Send + 'static>(app: AppHandle, stream: R, token: String) {
     std::thread::spawn(move || {
         for line in BufReader::new(stream).lines().map_while(Result::ok) {
-            let _ = app.emit("game-log", line);
+            let _ = app.emit("game-log", hide_token(line, &token));
         }
     });
 }
@@ -618,10 +623,10 @@ async fn start_game(
     }
     let mut child = command.spawn().map_err(|e| tr!("Could not start Java ({}): {e}", "Nie udało się uruchomić Javy ({}): {e}", start.cmd[0]))?;
     if let Some(out) = child.stdout.take() {
-        spawn_reader(app.clone(), out);
+        spawn_reader(app.clone(), out, account.token.clone());
     }
     if let Some(err) = child.stderr.take() {
-        spawn_reader(app.clone(), err);
+        spawn_reader(app.clone(), err, account.token.clone());
     }
     *child_slot.lock().unwrap() = Some(child);
     let _ = app.emit("game-started", pid);
@@ -670,6 +675,7 @@ fn dark_title_bar(window: &tauri::WebviewWindow) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     i18n::set_language(profiles::load_config()["language"].as_str().unwrap_or("en"));
+    auth::secure_store();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())

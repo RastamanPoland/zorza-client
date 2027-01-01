@@ -15,5 +15,5 @@ abstract class LevelRendererMixin {
     private int zorza$color(int color) { return Addon.OUTLINE.on ? Addon.outlineColor() : color; }
 
     @ModifyArg(method = "submitBlockOutline", at = @At(value = "INVOKE", ordinal = 1, target = DRAW), index = 5)
-    private float zorza$width(float width) { return Addon.OUTLINE.on ? width * Addon.OUTLINE.size / 100f : width; }
+    private float zorza$width(float width) { return Addon.OUTLINE.on ? width * Addon.OUTLINE.opt("size").v / 100f : width; }
 }

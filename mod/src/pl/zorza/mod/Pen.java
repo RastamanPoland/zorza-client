@@ -4,22 +4,32 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.GuiPipeline;
-import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.FontDescription;
 import net.minecraft.network.chat.Style;
 import net.minecraft.resources.Identifier;
+import net.minecraft.util.FormattedCharSequence;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
- * Rysuje w prawdziwych pikselach ekranu, a nie w dużych „pikselach” interfejsu gry,
- * dzięki czemu krawędzie i litery są gładkie. „u” to liczba pikseli na jednostkę rysunku.
+ * Rysuje w prawdziwych pikselach ekranu, a nie w dużych „pikselach” interfejsu gry. Litery, ikony i rogi
+ * zawsze trafiają dokładnie w piksele (1:1), więc nic się nie rozmywa. „u” to liczba pikseli na jednostkę rysunku.
  */
 final class Pen implements AutoCloseable {
     private static final int[] SIZES = {9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 32, 34, 36, 40, 44, 48, 56, 64, 80, 96, 128, 160};
     private static final Style[][] FONTS = new Style[2][SIZES.length];
+    /** Gotowe litery i ich szerokości; najwyżej jeden wpis na literę i rozmiar, więc pamięć nie rośnie. */
+    private static final int LETTERS = 0x180 + 0x20;
+    private static final FormattedCharSequence[][][] GLYPHS = new FormattedCharSequence[2][SIZES.length][];
+    private static final float[][][] WIDTHS = new float[2][SIZES.length][];
+    private static final Identifier DISC = Identifier.fromNamespaceAndPath("zorza", "textures/disc.png");
+    private static final Identifier[] ICONS = new Identifier[Icons.SIZES.length];
     static {
         for (int b = 0; b < 2; b++)
             for (int i = 0; i < SIZES.length; i++)
                 FONTS[b][i] = Style.EMPTY.withFont(new FontDescription.Resource(Identifier.fromNamespaceAndPath("zorza", (b == 1 ? "b" : "r") + SIZES[i])));
+        for (int i = 0; i < ICONS.length; i++) ICONS[i] = Identifier.fromNamespaceAndPath("zorza", "textures/icons_" + Icons.SIZES[i] + ".png");
     }
 
     final GuiGraphicsExtractor g;
@@ -52,31 +62,33 @@ final class Pen implements AutoCloseable {
         return r;
     }
 
+    /** Ciemny albo jasny napis, zależnie od tego, co widać na danym kolorze. */
+    static int on(int color) { return (color >> 16 & 255) * 0.3 + (color >> 8 & 255) * 0.59 + (color & 255) * 0.11 > 130 ? Look.DARK : Look.TEXT; }
+
     void rect(float x, float y, float w, float h, int color) {
         if (color >>> 24 != 0) g.fill(Math.round(x), Math.round(y), Math.round(x + w), Math.round(y + h), color);
     }
 
     void round(float x, float y, float w, float h, float r, int color) { round(x, y, w, h, r, color, color); }
 
-    /** Zaokrąglony prostokąt z wygładzonymi rogami i przejściem kolorów od lewej do prawej. */
+    /** Zaokrąglony prostokąt z przejściem kolorów od lewej do prawej; rogi pochodzą z gotowych, gładkich kół. */
     void round(float fx, float fy, float fw, float fh, float fr, int left, int right) {
         int x = Math.round(fx), y = Math.round(fy), x2 = Math.round(fx + fw), y2 = Math.round(fy + fh);
-        int r = Math.min(Math.round(fr), Math.min(x2 - x, y2 - y) / 2);
         if (left >>> 24 == 0 && right >>> 24 == 0 || x2 <= x || y2 <= y) return;
-        for (int i = 0; i < r; i++) {
-            double in = r - Math.sqrt(r * (double) r - (r - i - 0.5) * (r - i - 0.5));
-            int full = (int) Math.ceil(in);
-            double edge = full - in;
-            for (int row : new int[]{y + i, y2 - 1 - i}) {
-                across(x + full, row, x2 - full, row + 1, x, x2, left, right);
-                if (full > 0 && edge > 0.03) {
-                    g.fill(x + full - 1, row, x + full, row + 1, alpha(left, edge));
-                    g.fill(x2 - full, row, x2 - full + 1, row + 1, alpha(right, edge));
-                }
-            }
+        int r = Math.min(Math.min(Math.round(fr), 48), Math.min(x2 - x, y2 - y) / 2);
+        if (r > 0) {
+            int u = (r - 1) % 8 * 96, v = (r - 1) / 8 * 96;
+            corner(x, y, u, v, r, left);
+            corner(x, y2 - r, u, v + r, r, left);
+            corner(x2 - r, y, u + r, v, r, right);
+            corner(x2 - r, y2 - r, u + r, v + r, r, right);
+            across(x + r, y, x2 - r, y + r, x + r, x2 - r, left, right);
+            across(x + r, y2 - r, x2 - r, y2, x + r, x2 - r, left, right);
         }
-        across(x, y + r, x2, y2 - r, x, x2, left, right);
+        across(x, y + r, x2, y2 - r, x + r, x2 - r, left, right);
     }
+
+    private void corner(int x, int y, int u, int v, int r, int color) { g.blit(GuiPipeline.TEXTURED, DISC, x, y, u, v, r, r, 768, 576, color); }
 
     private void across(int x, int y, int x2, int y2, int from, int to, int left, int right) {
         if (x2 <= x || y2 <= y) return;
@@ -84,14 +96,13 @@ final class Pen implements AutoCloseable {
             g.fill(x, y, x2, y2, left);
             return;
         }
-        int steps = Math.min(24, x2 - x);
+        int steps = Math.min(96, x2 - x);
         for (int i = 0; i < steps; i++) {
             int a = x + (x2 - x) * i / steps, b = x + (x2 - x) * (i + 1) / steps;
-            g.fill(a, y, b, y2, mix(left, right, ((a + b) / 2.0 - from) / (to - from)));
+            g.fill(a, y, b, y2, mix(left, right, Math.clamp(((a + b) / 2.0 - from) / Math.max(1, to - from), 0, 1)));
         }
     }
 
-    /** Ramka: większy kształt pod spodem, więc wnętrze trzeba potem zamalować. */
     void frame(float x, float y, float w, float h, int color) {
         int t = Math.max(1, Math.round(gui / 2));
         rect(x - t, y - t, w + 2 * t, t, color);
@@ -100,13 +111,27 @@ final class Pen implements AutoCloseable {
         rect(x + w, y, t, h, color);
     }
 
+    /** Ikona w najbliższej gotowej wielkości, wyśrodkowana w podanym kwadracie. */
     void icon(String name, float x, float y, float size, int color) {
-        int s = Math.round(size);
-        g.blit(GuiPipeline.TEXTURED, Identifier.fromNamespaceAndPath("zorza", "textures/icon/" + name + ".png"), Math.round(x), Math.round(y), 0f, 0f, s, s, 48, 48, 48, 48, color);
+        int at = Icons.NAMES.indexOf(name), best = 0;
+        if (at < 0) return;
+        for (int i = 1; i < Icons.SIZES.length; i++) if (Math.abs(Icons.SIZES[i] - size) < Math.abs(Icons.SIZES[best] - size)) best = i;
+        int s = Icons.SIZES[best], rows = (Icons.NAMES.size() + 7) / 8;
+        g.blit(GuiPipeline.TEXTURED, ICONS[best], Math.round(x + (size - s) / 2), Math.round(y + (size - s) / 2), at % 8 * s, at / 8 * s, s, s, s * 8, s * rows, color);
     }
 
     // Gładka czcionka zna alfabet łaciński; inne pisma rysuje czcionka gry.
-    private boolean smooth(String s) { return smooth && s.chars().allMatch(c -> c < 0x180 || c >= 0x2013 && c <= 0x2026 || c == 0x2190 || c == 0x2192); }
+    private static int letter(char c) {
+        if (c < 0x180) return c;
+        if (c >= 0x2013 && c <= 0x2026) return 0x180 + c - 0x2013;
+        return c == 0x2190 ? 0x180 + 20 : c == 0x2192 ? 0x180 + 21 : -1;
+    }
+
+    private boolean smooth(String s) {
+        if (!smooth) return false;
+        for (int i = 0; i < s.length(); i++) if (letter(s.charAt(i)) < 0) return false;
+        return true;
+    }
 
     private int index(float size) {
         float px = size * u;
@@ -115,9 +140,25 @@ final class Pen implements AutoCloseable {
         return best;
     }
 
+    private float advance(char c, int bold, int size) {
+        if (GLYPHS[bold][size] == null) {
+            GLYPHS[bold][size] = new FormattedCharSequence[LETTERS];
+            WIDTHS[bold][size] = new float[LETTERS];
+        }
+        int i = letter(c);
+        if (GLYPHS[bold][size][i] == null) {
+            GLYPHS[bold][size][i] = FormattedCharSequence.codepoint(c, FONTS[bold][size]);
+            WIDTHS[bold][size][i] = font.getSplitter().stringWidth(GLYPHS[bold][size][i]);
+        }
+        return WIDTHS[bold][size][i];
+    }
+
     float width(String s, float size, boolean bold) {
         if (!smooth(s)) return font.width(s) * size * u / 10;
-        return font.width(Component.literal(s).withStyle(FONTS[bold ? 1 : 0][index(size)]));
+        float w = 0;
+        int i = index(size);
+        for (int c = 0; c < s.length(); c++) w += advance(s.charAt(c), bold ? 1 : 0, i);
+        return w;
     }
 
     /** Tekst od lewej; „middle” to środek wysokości wielkich liter. */
@@ -132,17 +173,45 @@ final class Pen implements AutoCloseable {
             g.pose().popMatrix();
             return;
         }
-        int i = index(size);
+        int i = index(size), b = bold ? 1 : 0;
         // gra stawia dolną krawędź liter 7 jednostek pod podanym miejscem, bez względu na rozmiar czcionki
-        int base = Math.round(middle + SIZES[i] * 0.364f);
-        g.text(font, Component.literal(s).withStyle(FONTS[bold ? 1 : 0][i]), Math.round(x), base - 7, color, false);
+        int y = Math.round(middle + SIZES[i] * 0.364f) - 7;
+        float at = x;
+        for (int c = 0; c < s.length(); c++) {
+            char ch = s.charAt(c);
+            float w = advance(ch, b, i);
+            if (ch != ' ') g.text(font, GLYPHS[b][i][letter(ch)], Math.round(at), y, color, false);
+            at += w;
+        }
     }
 
     void center(String s, float x, float middle, float size, boolean bold, int color) { text(s, x - width(s, size, bold) / 2, middle, size, bold, color); }
 
-    String cut(String s, float size, float max) {
-        if (width(s, size, false) <= max) return s;
-        while (s.length() > 1 && width(s + "…", size, false) > max) s = s.substring(0, s.length() - 1);
+    String cut(String s, float size, boolean bold, float max) {
+        if (width(s, size, bold) <= max) return s;
+        while (s.length() > 1 && width(s + "…", size, bold) > max) s = s.substring(0, s.length() - 1);
         return s + "…";
+    }
+
+    /** Dzieli tekst na linie; ostatnia dozwolona linia kończy się wielokropkiem, jeśli coś się nie zmieściło. */
+    List<String> wrap(String s, float size, float max, int lines) {
+        List<String> out = new ArrayList<>();
+        String line = "";
+        String[] words = s.split(" ");
+        for (int i = 0; i < words.length; i++) {
+            String next = line.isEmpty() ? words[i] : line + " " + words[i];
+            if (line.isEmpty() || width(next, size, false) <= max) {
+                line = next;
+                continue;
+            }
+            if (out.size() == lines - 1) {
+                out.add(cut(line + " " + String.join(" ", java.util.Arrays.asList(words).subList(i, words.length)), size, false, max));
+                return out;
+            }
+            out.add(line);
+            line = words[i];
+        }
+        out.add(cut(line, size, false, max));
+        return out;
     }
 }

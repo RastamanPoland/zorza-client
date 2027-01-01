@@ -22,8 +22,16 @@ pub fn client() -> Result<reqwest::Client, String> {
         .user_agent(crate::user_agent())
         .connect_timeout(Duration::from_secs(20))
         .timeout(Duration::from_secs(600))
+        .redirect(reqwest::redirect::Policy::custom(|a| {
+            // przekierowanie nie moze zejsc z szyfrowanego polaczenia na zwykle
+            if a.previous().len() > 10 || !safe_redirect(a.previous().last(), a.url()) { a.stop() } else { a.follow() }
+        }))
         .build()
         .map_err(|e| e.to_string())
+}
+
+fn safe_redirect(from: Option<&reqwest::Url>, to: &reqwest::Url) -> bool {
+    to.scheme() == "https" || from.is_some_and(|f| f.scheme() != "https")
 }
 
 pub async fn get_json(client: &reqwest::Client, url: &str) -> Result<Value, String> {
@@ -72,6 +80,14 @@ mod tests {
             super::via_proxy("https://cf.example.com", "https://edge.forgecdn.net/files/1/2/a.jar"),
             "https://cf.example.com/cdn/edge.forgecdn.net/files/1/2/a.jar"
         );
+    }
+
+    #[test]
+    fn redirects_stay_encrypted() {
+        let u = |s: &str| reqwest::Url::parse(s).unwrap();
+        assert!(super::safe_redirect(Some(&u("https://a.pl")), &u("https://b.pl")));
+        assert!(!super::safe_redirect(Some(&u("https://a.pl")), &u("http://a.pl")));
+        assert!(super::safe_redirect(Some(&u("http://192.168.0.2")), &u("http://192.168.0.2/x")));
     }
 
     fn task(url: &str, body: &[u8]) -> super::Task {

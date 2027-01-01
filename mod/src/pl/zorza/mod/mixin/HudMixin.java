@@ -12,6 +12,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import pl.zorza.mod.Addon;
+import pl.zorza.mod.Ways;
 import pl.zorza.mod.ZorzaScreen;
 
 @Mixin(Hud.class)
@@ -23,7 +24,14 @@ abstract class HudMixin {
         // F1 chowa, a F3 ma własne napisy w tym samym miejscu; nasze menu rysuje dodatki samo
         if (hud.isHidden() || hud.getDebugOverlay().showDebugScreen() || mc.player == null || mc.gui.screen() instanceof ZorzaScreen) return;
         g.nextStratum();
+        Ways.drawAll(g);
         Addon.drawAll(g);
+    }
+
+    /** Nakładka z dyni; mróz i portal rysują się jak zwykle. */
+    @WrapOperation(method = "extractCameraOverlays", at = @At(value = "INVOKE", ordinal = 0, target = "Lnet/minecraft/client/gui/Hud;extractTextureOverlay(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Lnet/minecraft/resources/Identifier;F)V"))
+    private void zorza$pumpkin(Hud hud, GuiGraphicsExtractor g, Identifier texture, float alpha, Operation<Void> original) {
+        if (!Addon.PUMPKIN.on) original.call(hud, g, texture, alpha);
     }
 
     /** Tylko sam celownik; wskaźnik siły ciosu pod nim rysuje dalej gra. */

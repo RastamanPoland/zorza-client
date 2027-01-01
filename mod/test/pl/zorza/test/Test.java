@@ -1,143 +1,290 @@
 package pl.zorza.test;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.minecraft.client.CameraType;
+import net.minecraft.client.DeltaTracker;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
-import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.debug.DebugScreenEntries;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.MouseButtonInfo;
+import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
-import java.util.List;
 import pl.zorza.mod.Addon;
+import pl.zorza.mod.Binds;
+import pl.zorza.mod.Freelook;
+import pl.zorza.mod.ServerLogo;
+import pl.zorza.mod.Ways;
 import pl.zorza.mod.Zorza;
+import pl.zorza.mod.ZorzaScreen;
+
+import java.io.ByteArrayOutputStream;
+import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.List;
 
 /** Tylko do testów: sam tworzy świat, używa dodatków, robi zrzuty i zamyka grę. Nie trafia do launchera. */
 public final class Test implements ClientModInitializer {
-    private static final int LEFT = com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT, RIGHT = com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_RIGHT;
-    private int step = -1, title;
-    private double x0, z0, fov;
+    private static final boolean LEAKS = System.getenv("ZORZA_TEST_LEAKS") != null;
+    private final List<Runnable> steps = new ArrayList<>();
+    private final List<Integer> waits = new ArrayList<>();
+    private final List<WeakReference<Object>> levels = new ArrayList<>(), screens = new ArrayList<>();
+    private int next, wait, ready;
+    private double fov;
+    private float yaw;
+    private static Minecraft mc;
 
     @Override
     public void onInitializeClient() {
-        ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+        mc = Minecraft.getInstance();
+        ClientTickEvents.END_CLIENT_TICK.register(m -> {
+            mc = m;
             try {
-                tick(mc);
+                tick();
             } catch (Throwable e) {
                 e.printStackTrace();
-                System.out.println("TEST BLAD " + e);
-                mc.stop();
+                System.out.println("TEST BLAD krok " + next + " " + e);
+                m.stop();
             }
         });
     }
 
-    private static void check(String what, boolean ok) { System.out.println("TEST " + (ok ? "OK   " : "ZLE  ") + what); }
-
-    private static void shot(Minecraft mc, String name) {
-        Screenshot.grab(mc.gameDirectory, name + ".png", mc.gameRenderer.mainRenderTarget(), 1, c -> {});
-    }
-
-    private static MouseButtonEvent at(double x, double y, int button) { return new MouseButtonEvent(x, y, new MouseButtonInfo(button, 0)); }
-
-    private void tick(Minecraft mc) {
+    private void tick() {
         mc.options.pauseOnLostFocus = false;
-        if (step >= 296 && mc.player == null) {
-            if (mc.gui.screen() instanceof TitleScreen && ++step == 325) { shot(mc, "8-tytul-1600"); System.out.println("TEST klatki w menu glownym " + mc.getFps()); }
-            if (step == 328) { pl.zorza.mod.Look.title = false; mc.gui.setScreen(new TitleScreen()); }
-            if (step == 340) shot(mc, "9-zwykle-menu");
-            if (step == 346) { System.out.println("TEST KONIEC"); mc.stop(); }
-            return;
-        }
-        if (step < 0) {
-            if (title == 32) { check("menu Zorzy otwarte z menu glownego", mc.gui.screen() instanceof pl.zorza.mod.ZorzaScreen); for (int i = 0; i < 12; i++) { double ww = mc.getWindow().getGuiScaledWidth() * mc.getWindow().getGuiScale(), hh = mc.getWindow().getGuiScaledHeight() * mc.getWindow().getGuiScale(), z = pl.zorza.mod.ZorzaScreen.scaleFor((int) ww, (int) hh), gg = mc.getWindow().getGuiScale();
-                    java.util.function.BiFunction<Double, Double, double[]> q = (x, y) -> new double[]{((ww - 560 * z) / 2 + x * z) / gg, ((hh - 356 * z) / 2 + y * z) / gg};
-                    press(mc.gui.screen(), q.apply(16 + 134.0 * (i % 4) + 109, 52 + 86.0 * (i / 4) + 59)); mc.gui.extractRenderState(net.minecraft.client.DeltaTracker.ONE, false, true); press(mc.gui.screen(), q.apply(500.0, 27.0)); mc.gui.extractRenderState(net.minecraft.client.DeltaTracker.ONE, false, true); }
-                check("ustawienia kazdego dodatku bez swiata", true); title++; return; }
-            if (title == 33) { shot(mc, "0b-z-menu"); title++; return; }
-            if (title == 34) { mc.gui.screen().onClose(); title++; return; }
-            if (!(mc.gui.screen() instanceof TitleScreen) || mc.gui.overlay() != null) return;
-            title++;
-            if (title == 20) { mc.options.languageCode = "pl_pl"; mc.reloadResourcePacks(); }
-            if (title == 28) {
-                for (var c : mc.gui.screen().children()) if (c instanceof net.minecraft.client.gui.components.AbstractWidget w) System.out.println("TEST przycisk " + w.getMessage().getString() + " | " + w.getMessage().getContents() + " | " + w.isActive() + " " + w.getRectangle());
-                shot(mc, "0-tytul");
+        if (ready < 25) {
+            if (mc.gui.screen() instanceof TitleScreen && mc.gui.overlay() == null && ++ready == 2) {
+                mc.options.languageCode = "pl_pl";
+                mc.getLanguageManager().setSelected("pl_pl");
+                mc.reloadResourcePacks();
             }
-            if (title == 30) { var s = mc.gui.screen(); for (var c : List.copyOf(s.children())) if (c instanceof net.minecraft.client.gui.components.AbstractWidget w && w.getMessage().getString().equals("Zorza")) s.mouseClicked(at(w.getX() + 3, w.getY() + 3, LEFT), false); title = 32; return; }
-            if (title < 40) return;
-            check("powrot do menu glownego", true);
-            step = 0;
-            mc.createWorldOpenFlows().createFreshLevel("zorza-test-" + System.currentTimeMillis(),
-                new LevelSettings("Test", GameType.CREATIVE, new LevelSettings.DifficultySettings(Difficulty.PEACEFUL, false, false), true, WorldDataConfiguration.DEFAULT),
-                new WorldOptions(12345, true, false), r -> r.lookupOrThrow(net.minecraft.core.registries.Registries.WORLD_PRESET).getOrThrow(WorldPresets.FLAT).value().createWorldDimensions(), mc.gui.screen());
+            if (ready == 25) plan();
             return;
         }
-        if (mc.player == null || step == 0 && mc.gui.screen() != null) return;
-        step++;
-        Screen s = mc.gui.screen();
-        int gui = mc.getWindow().getGuiScale(), pw = mc.getWindow().getGuiScaledWidth() * gui, ph = mc.getWindow().getGuiScaledHeight() * gui;
-        float k = pl.zorza.mod.ZorzaScreen.scaleFor(pw, ph);
-        // punkt w jednostkach menu -> położenie myszki w grze
-        java.util.function.BiFunction<Double, Double, double[]> m = (x, y) -> new double[]{((pw - 560 * k) / 2 + x * k) / gui, ((ph - 356 * k) / 2 + y * k) / gui};
-        if (step < 135 && s != null) { System.out.println("TEST samo sie otworzylo w " + step + ": " + s); mc.gui.setScreen(null); }
-        if (step > 192 && step < 227) { mc.player.setXRot(step < 198 ? 55 : 0); mc.player.setYRot(20); }
-        switch (step) {
-            case 5 -> { for (String c : new String[]{"effect give @s speed 90 1", "effect give @s night_vision infinite", "item replace entity @s armor.head with diamond_helmet[damage=300]", "item replace entity @s armor.chest with netherite_chestplate[damage=100]", "item replace entity @s armor.legs with iron_leggings", "item replace entity @s armor.feet with golden_boots[damage=85]", "item replace entity @s weapon.mainhand with diamond_sword[damage=40]"}) mc.player.connection.sendCommand(c); }
-            case 60 -> { for (Addon a : Addon.ALL) a.on = true; mc.options.keyUp.setDown(true); mc.options.keyAttack.setDown(true); }
-            case 75 -> { shot(mc, "1-gra"); check("sprint bez klawisza", mc.player.isSprinting()); Addon.SPRINT.on = false; mc.options.keyUp.setDown(false); mc.options.keyAttack.setDown(false); }
-            case 85 -> mc.options.keyUp.setDown(true);
-            case 95 -> { check("sprint wylaczony", !mc.player.isSprinting()); mc.options.keyUp.setDown(false); Addon.SPRINT.on = true; fov = mc.gameRenderer.mainCamera().getFov(); Zorza.zoomKey.setDown(true); }
-            case 115 -> { double now = mc.gameRenderer.mainCamera().getFov(); check("przyblizenie " + fov + " -> " + now, now < fov / 3); Zorza.zoomKey.setDown(false); }
-            case 135 -> { check("powrot widoku", Math.abs(mc.gameRenderer.mainCamera().getFov() - fov) < 1); Addon.PING.on = Addon.BIOME.on = Addon.SESSION.on = Addon.COMPASS.on = Addon.SERVER.on = false; net.minecraft.client.KeyMapping.click(Zorza.menuKey.getDefaultKey()); }
-            case 140 -> { check("menu pod prawym Shiftem", s instanceof pl.zorza.mod.ZorzaScreen); shot(mc, "2-menu"); }
-            case 145 -> { press(s, m.apply(60.0, 70.0)); check("klikniecie wylacza FPS", !Addon.FPS.on); press(s, m.apply(60.0, 70.0)); check("klikniecie wlacza FPS", Addon.FPS.on); press(s, m.apply(16 + 134 * 2 + 109.0, 52 + 86 + 59.0)); }
-            case 150 -> { shot(mc, "3-zbroja"); double[] a = m.apply(210 + 100.0, 186.0); press(s, a); double[] b = m.apply(210 + 250.0, 186.0); s.mouseClicked(at(a[0], a[1], LEFT), false); s.mouseDragged(at(b[0], b[1], LEFT), 0, 0); s.mouseReleased(at(b[0], b[1], LEFT)); check("przezroczystosc " + Addon.ARMOR.clear, Addon.ARMOR.clear > 85); }
-            case 152 -> { double[] a = m.apply(210 + 65.0, 250.0); press(s, a); check("kolor " + Addon.ARMOR.color, Addon.ARMOR.color == 2); press(s, m.apply(90.0, 332.0)); check("przywrocenie", Addon.ARMOR.clear == 40 && Addon.ARMOR.color == 0); press(s, m.apply(500.0, 27.0)); }
-            case 154 -> press(s, m.apply(500.0, 27.0));
-            case 156 -> { shot(mc, "4-wyglad"); double[] a = m.apply(210 + 150.0, 84.0); press(s, a); check("przezroczystosc menu " + pl.zorza.mod.ZorzaScreen.class, true); press(s, m.apply(210 + 99.0, 124.0)); }
-            case 158 -> press(s, m.apply(310.0, 27.0));
-            case 160 -> { shot(mc, "5-przezroczyste"); press(s, m.apply(480.0, 332.0)); }
-            case 163 -> { double x = 20.0 / gui, y = 20.0 / gui; s.mouseClicked(at(x, y, LEFT), false); s.mouseDragged(at(pw * 0.6 / gui, 12, LEFT), 0, 0); s.mouseReleased(at(pw * 0.6 / gui, 12, LEFT)); check("przeciaganie " + Addon.FPS.x, Addon.FPS.x > 0.5); int z = Addon.FPS.size; s.mouseScrolled(pw * 0.6 / gui, 12, 0, 1); check("kolko zmienia rozmiar", Addon.FPS.size == z + 5); }
-            case 165 -> shot(mc, "6-ustawianie");
-            case 167 -> s.keyPressed(new KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_ESCAPE, 0, 0, false));
-            case 169 -> { check("Esc wraca do menu", s != null); s.keyPressed(new KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_ESCAPE, 0, 0, false)); }
-            case 171 -> { check("Esc zamyka menu", s == null); mc.options.languageCode = "en_us"; mc.getWindow().setWindowed(1600, 900); }
-            case 290 -> mc.gui.setScreen(new pl.zorza.mod.ZorzaScreen());
-            case 295 -> shot(mc, "7-english-1600");
-            case 296 -> { mc.disconnectWithSavingScreen(); mc.gui.setScreen(new TitleScreen()); }
-            case 175 -> { for (Addon a : Addon.ALL) a.on = false; cmd(mc, "effect clear @s", "time set midnight", "scoreboard objectives add test dummy", "scoreboard objectives setdisplay sidebar test", "scoreboard players set Gracz test 7", "setblock ~ ~-1 ~ netherrack", "item replace entity @s weapon.mainhand with cobblestone 40"); mc.player.setXRot(55); }
-            case 190 -> shot(mc, "a1-noc");
-            case 192 -> { Addon.BRIGHT.on = Addon.SCORES.on = Addon.CROSSHAIR.on = Addon.OUTLINE.on = true; Addon.CROSSHAIR.extra = 3; Addon.CROSSHAIR.color = 5; Addon.OUTLINE.color = 1; Addon.OUTLINE.size = 200;
-                mc.player.setLastDeathLocation(java.util.Optional.of(net.minecraft.core.GlobalPos.of(mc.level.dimension(), mc.player.blockPosition().offset(30, 0, 40))));
-                for (Addon a : List.of(Addon.COMPASS, Addon.SPEED, Addon.DAY, Addon.COUNT, Addon.TARGET, Addon.LIGHT, Addon.DEATH, Addon.MEMORY, Addon.SERVER)) a.on = true; Addon.DAY.back = 3; }
-            case 198 -> { shot(mc, "a2-nowe"); cmd(mc, "effect give @s fire_resistance infinite", "gamemode survival", "setblock ~ ~ ~ fire"); mc.player.setXRot(0); }
-            case 221 -> cmd(mc, "setblock ~ ~ ~ air");
-            case 224 -> { check("plonie", mc.player.isOnFire()); shot(mc, "a3-ogien"); Addon.FIRE.on = true; }
-            case 226 -> { shot(mc, "a4-niski-ogien"); mc.options.languageCode = "pl_pl"; mc.gui.setScreen(new pl.zorza.mod.ZorzaScreen()); }
-            case 228 -> { s.mouseScrolled(pw / 2.0 / gui, ph / 2.0 / gui, 0, -1); s.mouseScrolled(pw / 2.0 / gui, ph / 2.0 / gui, 0, -1); s.mouseScrolled(pw / 2.0 / gui, ph / 2.0 / gui, 0, -1); }
-            case 230 -> { shot(mc, "b1-przewiniete"); boolean was = Addon.SERVER.on; press(s, m.apply(16 + 134 * 2 + 30.0, 52 + 86 * 2 + 20.0)); check("ostatnia karta po przewinieciu", Addon.SERVER.on != was); double[] b = m.apply(552.0, 60.0); press(s, b); }
-            case 232 -> { press(s, m.apply(60.0, 70.0)); check("pasek przewijania wraca na gore", Addon.FPS.on); press(s, m.apply(400.0, 27.0)); }
-            case 234 -> { shot(mc, "b2-w-grze"); press(s, m.apply(16 + 134 * 2 + 109.0, 111.0)); }
-            case 236 -> { shot(mc, "b3-celownik"); press(s, m.apply(216.0, 186.0)); check("ksztalt celownika", Addon.CROSSHAIR.extra == 0); press(s, m.apply(500.0, 27.0)); }
-            case 238 -> press(s, m.apply(16 + 134 * 3 + 109.0, 111.0));
-            case 240 -> { shot(mc, "b4-ramka"); press(s, m.apply(500.0, 27.0)); }
-            case 242 -> press(s, m.apply(16 + 109.0, 111.0));
-            case 244 -> { shot(mc, "b5-przyblizenie"); press(s, m.apply(470.0, 200.0)); check("sila przyblizenia " + Addon.ZOOM.extra, Addon.ZOOM.extra == 10); press(s, m.apply(90.0, 332.0)); check("przyblizenie domyslne", Addon.ZOOM.extra == 4); s.onClose(); }
-            case 246 -> { try { String c = java.nio.file.Files.readString(mc.gameDirectory.toPath().resolve("config/zorza.json")); check("zapis ustawien", c.contains("\"extra\"") && c.contains("\"compass\"") && c.contains("\"back\": 3")); } catch (java.io.IOException e) { check("zapis " + e, false); } mc.options.languageCode = "en_us"; }
-            default -> {}
+        if (wait-- > 0 || next >= steps.size()) return;
+        wait = waits.get(next);
+        steps.get(next++).run();
+    }
+
+    /** Krok i liczba tyknięć gry, które trzeba odczekać po nim. */
+    private void then(int after, Runnable r) {
+        steps.add(r);
+        waits.add(after);
+    }
+
+    private void plan() {
+        if (LEAKS) {
+            leaks();
+            return;
+        }
+        then(3, () -> {
+            for (var c : mc.gui.screen().children()) if (c instanceof AbstractWidget w) System.out.println("TEST przycisk " + w.getMessage().getString());
+            mc.getWindow().setWindowed(1600, 900);
+        });
+        then(12, () -> {});
+        then(2, () -> {
+            shot("00-tytul");
+            for (var c : List.copyOf(mc.gui.screen().children())) if (c instanceof AbstractWidget w && w.getMessage().getString().equals("Zorza")) mc.gui.screen().mouseClicked(at(w.getX() + 3, w.getY() + 3, 1), false);
+        });
+        then(2, () -> check("menu z menu glownego", menu() != null));
+        for (Addon a : Addon.ALL) {
+            then(0, () -> click("tab:" + (a.visible ? "HUD" : "GAME")));
+            then(0, () -> reach("gear:" + a.id));
+            then(0, () -> { if (menu().where("back") == null) check("ustawienia bez swiata " + a.id, false); });
+        }
+        then(2, () -> { check("ustawienia kazdego dodatku bez swiata", true); mc.gui.screen().onClose(); });
+        then(40, () -> world());
+        then(4, () -> wake());
+        then(50, () -> { Addon.TOASTS.on = true; Addon.HITBOX.opt("color").v = 0xFF3DDC97; cmd("time set noon", "effect give @s speed 90 1", "item replace entity @s armor.head with diamond_helmet[damage=300]", "item replace entity @s armor.chest with netherite_chestplate[damage=100]", "item replace entity @s weapon.mainhand with diamond_sword[damage=40]", "item replace entity @s hotbar.3 with arrow 17"); });
+        then(10, () -> {
+            for (Addon a : Addon.ALL) if (a.visible) a.on = true;
+            fov = mc.gameRenderer.mainCamera().getFov();
+            Zorza.zoomKey.setDown(true);
+        });
+        then(8, () -> {});
+        then(20, () -> { check("przyblizenie " + fov + " -> " + mc.gameRenderer.mainCamera().getFov(), mc.gameRenderer.mainCamera().getFov() < fov / 3); Zorza.zoomKey.setDown(false); });
+        then(10, () -> {
+            check("powrot widoku", Math.abs(mc.gameRenderer.mainCamera().getFov() - fov) < 1);
+            Addon.ZOOM.opt("mode").v = 1;
+            tap(Zorza.zoomKey);
+        });
+        then(20, () -> { check("przyblizenie jednym nacisnieciem", mc.gameRenderer.mainCamera().getFov() < fov / 3); tap(Zorza.zoomKey); });
+        then(3, () -> {
+            check("drugie nacisniecie konczy", Math.abs(mc.gameRenderer.mainCamera().getFov() - fov) < 1);
+            Addon.ZOOM.opt("mode").v = 0;
+            yaw = mc.player.getYRot();
+            Zorza.lookKey.setDown(true);
+        });
+        then(4, () -> { check("freelook wlaczony", Freelook.active() && mc.options.getCameraType() == CameraType.THIRD_PERSON_BACK); Freelook.turn(600, 100); });
+        then(3, () -> {
+            check("freelook: kamera " + mc.gameRenderer.mainCamera().yRot() + " postac " + mc.player.getYRot(), Math.abs(mc.gameRenderer.mainCamera().yRot() - yaw - 90) < 2 && Math.abs(mc.player.getYRot() - yaw) < 15);
+            shot("01-freelook");
+            Zorza.lookKey.setDown(false);
+        });
+        then(3, () -> { check("freelook: powrot", !Freelook.active() && mc.options.getCameraType() == CameraType.FIRST_PERSON);
+            ServerData d = new ServerData("Serwer testowy", "hypixel.net", ServerData.Type.OTHER);
+            d.setIconBytes(logo());
+            ServerLogo.source = () -> d; });
+        then(3, () -> shot("02-gra"));
+        then(3, () -> tap(Zorza.menuKey));
+        then(2, () -> { check("menu pod prawym Shiftem", menu() != null); shot("03-menu"); });
+        then(2, () -> { boolean was = Addon.FPS.on; click("card:fps"); check("karta przelacza", Addon.FPS.on != was); click("card:fps"); click("search"); for (char c : "ping".toCharArray()) type(c); });
+        then(2, () -> { check("szukanie", menu().where("card:tabping") != null && menu().where("card:fps") == null); shot("04-szukaj"); key(InputConstants.KEY_ESCAPE); click("tab:HUD"); });
+        then(2, () -> reach("gear:server"));
+        then(2, () -> shot("05-serwer"));
+        then(2, () -> reach("opt:color"));
+        then(2, () -> { click("hex"); for (char c : "#FF8800".toCharArray()) type(c); });
+        then(2, () -> { check("hex " + Integer.toHexString(Addon.SERVER.opt("color").v), Addon.SERVER.opt("color").v == 0xFFFF8800); shot("06-kolor"); key(InputConstants.KEY_ESCAPE); click("square"); });
+        then(2, () -> { check("kwadrat koloru " + Integer.toHexString(Addon.SERVER.opt("color").v), Addon.SERVER.opt("color").v != 0xFFFF8800); click("color:2"); check("gotowy kolor", Addon.SERVER.opt("color").v == 0xFF38BDF8); click("done"); });
+        then(2, () -> scrollTo("bind:server"));
+        then(1, () -> click("bind:server"));
+        then(2, () -> key(InputConstants.KEY_V));
+        then(2, () -> { check("skrot zapisany " + Addon.SERVER.key.getName(), Addon.SERVER.key.getValue() == InputConstants.KEY_V); click("tab:GAME"); });
+        then(2, () -> { shot("07-w-grze"); reach("gear:zoom"); });
+        then(2, () -> { shot("08-przyblizenie"); click("bind:zoom"); });
+        then(2, () -> key(InputConstants.KEY_G));
+        then(2, () -> { check("klawisz przyblizenia", Zorza.zoomKey.matches(InputConstants.Type.KEYBOARD.getOrCreate(InputConstants.KEY_G))); click("bind:zoom"); });
+        then(2, () -> key(InputConstants.KEY_C));
+        then(2, () -> { click("tab:LOOK"); });
+        then(2, () -> { shot("09-wyglad"); click("tab:WAYS"); });
+        then(2, () -> click("ways:add"));
+        then(2, () -> { click("way:name"); for (char c : "Dom na wzgórzu".toCharArray()) type(c); });
+        then(2, () -> { key(InputConstants.KEY_RETURN); click("way:x"); for (char c : ("" + (mc.player.getBlockX() + 12)).toCharArray()) type(c); });
+        then(2, () -> { key(InputConstants.KEY_RETURN); check("waypoint " + Ways.LIST.getFirst().name, Ways.LIST.getFirst().name.equals("Dom na wzgórzu") && Ways.LIST.getFirst().x == mc.player.getBlockX() + 12); shot("10-waypoint"); click("back"); Ways.add("Baza"); });
+        then(2, () -> { shot("11-waypointy"); mc.gui.screen().onClose(); });
+        then(4, () -> { mc.player.setYRot(-90); mc.player.setXRot(0); Addon.WAYPOINTS.opt("label").v = 1; });
+        then(2, () -> shot("12-znacznik"));
+        then(3, () -> { boolean was = Addon.SERVER.on; Binds.press(InputConstants.Type.KEYBOARD.getOrCreate(InputConstants.KEY_V)); check("skrot przelacza w grze", Addon.SERVER.on != was); });
+        then(3, () -> { shot("13-napis"); mc.gui.setScreen(new ZorzaScreen()); });
+        then(2, () -> { for (Addon a : Addon.ALL) a.on = a == Addon.FPS || a == Addon.COORDS || a == Addon.KEYS || !a.visible && (a == Addon.ZOOM || a == Addon.WAYPOINTS || a == Addon.HITBOX || a == Addon.TIME || a == Addon.CROSSHAIR || a == Addon.OUTLINE || a == Addon.RAIN || a == Addon.PUMPKIN || a == Addon.CHATTIME || a == Addon.OWNNAME || a == Addon.TOASTS || a == Addon.BOSS || a == Addon.TABPING); Addon.TIME.opt("hour").v = 18; click("place"); });
+        then(2, () -> {
+            double g = mc.getWindow().getGuiScale(), to = mc.getWindow().getGuiScaledWidth() / 2.0;
+            var s = mc.gui.screen();
+            s.mouseClicked(at(40 / g, 40 / g, 1), false);
+            s.mouseDragged(at(to, 60, 1), 0, 0);
+            shot("14-prowadnice");
+            s.mouseReleased(at(to, 60, 1));
+            check("przeciaganie i srodek " + Addon.FPS.x, Addon.FPS.x > 0.4);
+        });
+        then(2, () -> { double x = Addon.FPS.x; key(InputConstants.KEY_RIGHT); check("strzalka", Addon.FPS.x > x); shot("15-ukladanie"); click("place:undo"); click("place:undo"); check("cofnij " + Addon.FPS.x, Addon.FPS.x < 0.1); });
+        then(2, () -> { click("place:done"); key(InputConstants.KEY_ESCAPE); check("Esc zamyka", mc.gui.screen() == null); });
+        then(30, () -> { cmd("weather rain", "execute at @s run summon cow ~4 ~ ~ {NoAI:1b}", "scoreboard objectives add a dummy", "scoreboard objectives setdisplay list a", "execute at @s run summon wither ~20 ~ ~ {NoAI:1b}", "item replace entity @s armor.head with carved_pumpkin", "say test"); mc.options.setCameraType(CameraType.THIRD_PERSON_BACK); });
+        then(2, () -> { check("hitboxy", mc.debugEntries.isCurrentlyEnabled(DebugScreenEntries.ENTITY_HITBOXES)); shot("16-hitboxy"); mc.options.setCameraType(CameraType.FIRST_PERSON); mc.options.keyPlayerList.setDown(true); });
+        then(4, () -> {});
+        then(2, () -> { shot("17-dynia-deszcz"); mc.options.keyPlayerList.setDown(false); Addon.HITBOX.on = false; });
+        then(20, () -> { check("hitboxy wylaczone", !mc.debugEntries.isCurrentlyEnabled(DebugScreenEntries.ENTITY_HITBOXES)); mc.gameMode.attack(mc.player, mc.level.entitiesForRendering().iterator().next()); cmd("gamemode survival", "kill @s"); });
+        then(10, () -> { check("waypoint po smierci", Ways.LIST.stream().anyMatch(w -> w.name.equals("Ostatnia śmierć"))); mc.player.respawn(); });
+        then(5, () -> mc.getWindow().setWindowed(854, 480));
+        then(6, () -> mc.gui.setScreen(new ZorzaScreen()));
+        then(2, () -> { shot("18-male-okno"); reach("gear:keys"); });
+        then(2, () -> shot("19-male-ustawienia"));
+        then(2, () -> {
+            try {
+                String c = java.nio.file.Files.readString(mc.gameDirectory.toPath().resolve("config/zorza.json")), w = java.nio.file.Files.readString(mc.gameDirectory.toPath().resolve("config/zorza-waypoints.json"));
+                check("zapis", c.contains("key.keyboard.v") && c.contains("#38BDF8") && w.contains("Dom na wzg") && w.contains("world:"));
+            } catch (java.io.IOException e) {
+                check("zapis " + e, false);
+            }
+        });
+        end();
+    }
+
+    private void end() {
+        then(0, () -> { System.out.println("TEST KONIEC"); mc.stop(); });
+    }
+
+    /** Sześć razy wchodzi do świata, używa menu i wychodzi; po sprzątaniu pamięci stare światy muszą zniknąć. */
+    private void leaks() {
+        for (int i = 0; i < 6; i++) {
+            then(30, () -> world());
+            then(2, () -> wake());
+            then(4, () -> { for (Addon a : Addon.ALL) a.on = true; levels.add(new WeakReference<>(mc.level)); levels.add(new WeakReference<>(mc.player)); ServerData d = new ServerData("a", "test.pl", ServerData.Type.OTHER); d.setIconBytes(logo()); ServerLogo.source = () -> d; });
+            for (int n = 0; n < 5; n++) {
+                then(1, () -> { ZorzaScreen s = new ZorzaScreen(); screens.add(new WeakReference<>(s)); mc.gui.setScreen(s); });
+                then(1, () -> reach("gear:armor"));
+                then(1, () -> click("tab:WAYS"));
+                then(1, () -> mc.gui.screen().onClose());
+            }
+            then(20, () -> { ServerLogo.source = () -> null; mc.disconnectWithSavingScreen(); mc.gui.setScreen(new TitleScreen()); });
+            then(4, () -> System.gc());
+            then(4, () -> System.gc());
+            then(1, () -> System.out.println("TEST pamiec MB " + (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / 1_000_000 + ", zywe swiaty i gracze " + alive(levels) + "/" + levels.size() + ", zywe menu " + alive(screens) + "/" + screens.size()));
+        }
+        then(1, () -> check("brak wyciekow", alive(levels) <= 2 && alive(screens) <= 1));
+        end();
+    }
+
+    private static long alive(List<WeakReference<Object>> l) { return l.stream().filter(r -> r.get() != null).count(); }
+
+    private static void world() {
+        mc.createWorldOpenFlows().createFreshLevel("zorza-test-" + System.currentTimeMillis(),
+            new LevelSettings("Test", GameType.CREATIVE, new LevelSettings.DifficultySettings(Difficulty.NORMAL, false, false), true, WorldDataConfiguration.DEFAULT),
+            new WorldOptions(12345, false, false), r -> r.lookupOrThrow(net.minecraft.core.registries.Registries.WORLD_PRESET).getOrThrow(WorldPresets.FLAT).value().createWorldDimensions(), mc.gui.screen());
+    }
+
+    /** Czeka na koniec wczytywania świata. */
+    private void wake() {
+        if (mc.player == null || mc.gui.screen() != null && !(mc.gui.screen() instanceof ZorzaScreen)) {
+            next--;
+            wait = 3;
         }
     }
 
-    private static void cmd(Minecraft mc, String... all) { for (String c : all) mc.player.connection.sendCommand(c); }
+    private static ZorzaScreen menu() { return mc.gui.screen() instanceof ZorzaScreen s ? s : null; }
+    private static void frame() { mc.gui.extractRenderState(DeltaTracker.ONE, false, true); }
 
-    private static void press(Screen s, double[] p) {
-        s.mouseClicked(at(p[0], p[1], LEFT), false);
-        s.mouseReleased(at(p[0], p[1], LEFT));
+    private static void click(String id) {
+        frame();
+        double[] w = menu().where(id);
+        if (w == null) throw new IllegalStateException("brak przycisku " + id);
+        mc.gui.screen().mouseClicked(at(w[0], w[1], 1), false);
+        mc.gui.screen().mouseReleased(at(w[0], w[1], 1));
+        if (menu() != null) frame();
+    }
+
+    private static void scrollTo(String id) {
+        for (int i = 0; i < 60; i++) menu().mouseScrolled(0, 0, 0, 1);
+        for (int i = 0; i < 60; i++) {
+            frame();
+            if (menu().where(id) != null && menu().where(id)[3] * mc.getWindow().getGuiScale() > 20) return;
+            menu().mouseScrolled(0, 0, 0, -1);
+        }
+        throw new IllegalStateException("nie ma na stronie " + id);
+    }
+
+    private static void reach(String id) {
+        scrollTo(id);
+        click(id);
+    }
+
+    private static void key(int key) { mc.gui.screen().keyPressed(new KeyEvent(key, 0, 0, false)); }
+    private static void type(char c) { mc.gui.screen().charTyped(new CharacterEvent(c)); }
+    private static void tap(KeyMapping k) { KeyMapping.click(InputConstants.getKey(k.saveString())); }
+    private static void cmd(String... all) { for (String c : all) mc.player.connection.sendCommand(c); }
+    private static MouseButtonEvent at(double x, double y, int button) { return new MouseButtonEvent(x, y, new MouseButtonInfo(button, 0)); }
+    private static void check(String what, boolean ok) { System.out.println("TEST " + (ok ? "OK   " : "ZLE  ") + what); }
+    private static void shot(String name) { Screenshot.grab(mc.gameDirectory, name + ".png", mc.gameRenderer.mainRenderTarget(), 1, c -> {}); }
+
+    private static byte[] logo() {
+        try {
+            var image = new java.awt.image.BufferedImage(64, 64, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            for (int i = 0; i < 64 * 64; i++) image.setRGB(i % 64, i / 64, (i % 64 / 16 + i / 64 / 16) % 2 == 0 ? 0xFFFACC15 : 0xFF7C3AED);
+            var out = new ByteArrayOutputStream();
+            javax.imageio.ImageIO.write(image, "png", out);
+            return out.toByteArray();
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
     }
 }

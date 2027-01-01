@@ -1,1 +1,7 @@
-{ "key.category.zorza.main": "Zorza", "key.zorza.menu": "Zorza menu", "key.zorza.zoom": "Zoom" }
+{
+  "key.category.zorza.main": "Zorza",
+  "key.zorza.menu": "Zorza menu",
+  "key.zorza.zoom": "Zoom",
+  "key.zorza.freelook": "Freelook",
+  "key.zorza.waypoints": "Waypoints"
+}

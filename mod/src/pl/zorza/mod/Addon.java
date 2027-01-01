@@ -1,10 +1,13 @@
 package pl.zorza.mod;
 
+import com.mojang.blaze3d.platform.InputConstants;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.Hud;
 import net.minecraft.network.chat.Component;
+import net.minecraft.tags.ItemTags;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -70,9 +73,9 @@ public abstract class Addon {
     public static final Addon DAY = new Line("day", "World day", "Dzień świata", "Day number and time in the world", "Numer dnia i godzina w świecie", false, 0.16, 0.012,
         () -> {
             if (mc().level == null) return "12:00";
-            long time = mc().level.getOverworldClockTime(), hour = (time + 6000) % 24000;
+            long time = Daytime.real(), hour = (time + 6000) % 24000;
             return "%02d:%02d".formatted(hour / 1000, hour % 1000 * 60 / 1000);
-        }, () -> t("day ", "dzień ") + (mc().level == null ? 1 : mc().level.getOverworldClockTime() / 24000 + 1));
+        }, () -> t("day ", "dzień ") + (mc().level == null ? 1 : Daytime.real() / 24000 + 1));
     public static final Addon COUNT = new Line("count", "Item count", "Liczba sztuk", "How many of the held item you carry", "Ile masz przy sobie tego, co trzymasz", false, 0.2, 0.25,
         () -> {
             var p = mc().player;
@@ -92,68 +95,111 @@ public abstract class Addon {
             Runtime r = Runtime.getRuntime();
             return (r.totalMemory() - r.freeMemory()) * 100 / r.maxMemory() + "%";
         }, () -> "RAM");
-    public static final Addon SERVER = new Line("server", "Server", "Serwer", "Address of the server you are on", "Adres serwera, na którym grasz", false, 0.8, 0.17,
-        () -> mc().getCurrentServer() == null ? t("Singleplayer", "Gra jednoosobowa") : mc().getCurrentServer().ip, () -> "");
+    public static final Addon SERVER = new Server();
     public static final Addon DEATH = new Line("death", "Last death", "Miejsce śmierci", "Where you last died and how far it is", "Miejsce ostatniej śmierci i odległość do niego", false, 0.5, 0.19,
         () -> mc().player == null ? "" : mc().player.getLastDeathLocation().map(d -> d.pos().getX() + "  " + d.pos().getY() + "  " + d.pos().getZ()).orElse(""),
         () -> mc().player == null ? "" : mc().player.getLastDeathLocation().map(d -> !d.dimension().equals(mc().level.dimension()) ? t("other dimension", "inny wymiar")
             : Math.round(Math.sqrt(d.pos().distSqr(mc().player.blockPosition()))) + " m").orElse(""));
-    public static final Addon ZOOM = new Hidden("zoom", "Zoom", "Przybliżenie") {
-        { extra(2, 10, 4); }
-        String about() {
-            String key = Zorza.zoomKey.getTranslatedKeyMessage().getString();
-            return t("Hold " + key + ", use the wheel to adjust", "Przytrzymaj " + key + ", kółko myszy zmienia siłę");
-        }
-    };
-    public static final Addon CROSSHAIR = new Hidden("crosshair", "Crosshair", "Celownik") {
-        { off(); extra(0, 4, 0); }
-        String about() { return t("Your own shape, size and color", "Własny kształt, rozmiar i kolor"); }
-    };
-    public static final Addon OUTLINE = new Hidden("outline", "Block outline", "Ramka bloku") {
-        { off(); }
-        String about() { return t("Color and thickness of the frame around a block", "Kolor i grubość ramki wokół bloku"); }
-    };
-    public static final Addon BRIGHT = new Hidden("bright", "Full brightness", "Pełna jasność") {
-        { off(); }
-        String about() { return t("You see well at night and in caves", "Widzisz dobrze w nocy i w jaskiniach"); }
-    };
-    public static final Addon FIRE = new Hidden("fire", "Low fire", "Niski ogień") {
-        { off(); }
-        String about() { return t("Fire covers less of the screen when you burn", "Gdy płoniesz, ogień mniej zasłania ekran"); }
-    };
-    public static final Addon SCORES = new Hidden("scores", "Hide scoreboard", "Ukryj tabelę") {
-        { off(); }
-        String about() { return t("Hides the server table on the right side", "Chowa tabelę serwera z prawej strony ekranu"); }
-    };
-    public static final Addon SPRINT = new Hidden("sprint", "Auto sprint", "Auto sprint") {
-        String about() { return t("Run without holding a key", "Biegasz bez trzymania klawisza"); }
-    };
-    public static final List<Addon> ALL = List.of(FPS, PING, CPS, COORDS, BIOME, KEYS, ARMOR, EFFECTS, CLOCK, SESSION, COMPASS, SPEED, DAY, COUNT, TARGET, LIGHT, DEATH, MEMORY, SERVER,
-        ZOOM, SPRINT, CROSSHAIR, OUTLINE, BRIGHT, FIRE, SCORES);
+    public static final Addon COMBO = new Line("combo", "Combo", "Ciosy pod rząd", "Hits in a row without being hit yourself", "Twoje trafienia bez otrzymania ciosu", false, 0.17, 0.34,
+        () -> "" + Hits.combo, () -> t("combo", "pod rząd"));
+    public static final Addon REACH = new Line("reach", "Hit distance", "Zasięg ciosu", "How far away your last hit target was", "Jak daleko był ostatnio trafiony cel", false, 0.17, 0.42,
+        () -> "%.2f".formatted(Hits.reach), () -> t("blocks", "bloku"));
+    public static final Addon FOOD = new Line("food", "Food", "Najedzenie", "Hunger points and the hidden saturation", "Punkty głodu i ukryty zapas sytości", false, 0.76, 0.98,
+        () -> mc().player == null ? "20" : "" + mc().player.getFoodData().getFoodLevel(), () -> mc().player == null ? "+5" : "+%.1f".formatted(mc().player.getFoodData().getSaturationLevel()));
+    public static final Addon ARROWS = new Line("arrows", "Arrows", "Strzały", "How many arrows you carry", "Ile strzał masz przy sobie", false, 0.25, 0.98,
+        () -> {
+            if (mc().player == null) return "64";
+            int n = 0;
+            var bag = mc().player.getInventory();
+            for (int i = 0; i < bag.getContainerSize(); i++) if (bag.getItem(i).is(ItemTags.ARROWS)) n += bag.getItem(i).getCount();
+            return "" + n;
+        }, () -> t("arrows", "strzał"));
+
+    private static final String[] HOLD = {"Hold the key", "Przytrzymanie", "Press once", "Jedno naciśnięcie"};
+    public static final Addon ZOOM = new Hidden("zoom", "Zoom", "Przybliżenie", "Brings distant places closer", "Przybliża odległe miejsca", true,
+        Opt.choice("mode", "How it works", "Sposób działania", "Zoom while the key is held, or switch it with one press", "Przybliżenie, gdy trzymasz klawisz, albo włączane jednym naciśnięciem", 0, HOLD),
+        Opt.slider("extra", "Strength", "Siła", "How many times closer", "Ile razy bliżej widać", 2, 20, 1, 4, "×"),
+        Opt.slider("speed", "Smoothness", "Płynność", "0 switches at once, more means a softer movement", "0 przybliża od razu, więcej daje łagodniejszy ruch", 0, 100, 5, 35, "%"),
+        Opt.toggle("wheel", "Mouse wheel", "Kółko myszy", "The wheel changes the strength while zooming", "Podczas przybliżenia kółko zmienia jego siłę", true),
+        Opt.toggle("slow", "Slower mouse", "Wolniejsza myszka", "The view turns slower so it is easier to aim", "Widok obraca się wolniej, żeby łatwiej celować", true),
+        Opt.toggle("hud", "Hide add-ons", "Ukryj dodatki", "Add-ons disappear while zooming", "Podczas przybliżenia dodatki znikają z ekranu", false));
+    public static final Addon FREELOOK = new Hidden("freelook", "Freelook", "Rozglądanie się", "Look around without turning your character", "Rozglądasz się bez obracania postaci", true,
+        Opt.choice("mode", "How it works", "Sposób działania", "Look around while the key is held, or switch it with one press", "Gdy trzymasz klawisz, albo włączane jednym naciśnięciem", 0, HOLD),
+        Opt.choice("view", "View", "Widok", "Where the camera is", "Skąd patrzy kamera", 0, "From behind", "Zza postaci", "From the eyes", "Z oczu"),
+        Opt.toggle("invert", "Invert up and down", "Odwróć górę i dół", "Moving the mouse up looks down", "Ruch myszki w górę patrzy w dół", false));
+    public static final Addon WAYPOINTS = new Hidden("waypoint", "Waypoints", "Waypointy", "Shows your marked places in the world", "Pokazuje w świecie zaznaczone miejsca", true,
+        Opt.slider("size", "Size", "Rozmiar", "Size of the markers", "Wielkość znaczników", 50, 200, 5, 100, "%"),
+        Opt.slider("far", "Show up to", "Pokazuj do", "Farther places are hidden; 0 shows all", "Dalsze miejsca są ukryte; 0 pokazuje wszystkie", 0, 10000, 250, 0, " m"),
+        Opt.choice("label", "Name", "Nazwa", "When to show the name of the place", "Kiedy pokazywać nazwę miejsca", 0, "When aimed at", "Po najechaniu", "Always", "Zawsze", "Never", "Nigdy"),
+        Opt.toggle("distance", "Distance", "Odległość", "Shows how many blocks away it is", "Pokazuje, ile bloków zostało", true),
+        Opt.toggle("death", "Mark place of death", "Zaznacz miejsce śmierci", "Adds a waypoint where you die", "Po śmierci dodaje waypoint w tym miejscu", true));
+    public static final Addon SPRINT = new Hidden("sprint", "Auto sprint", "Auto sprint", "Run without holding a key", "Biegasz bez trzymania klawisza", true);
+    public static final Addon CROSSHAIR = new Hidden("crosshair", "Crosshair", "Celownik", "Your own shape, size and color", "Własny kształt, rozmiar i kolor", false,
+        Opt.choice("extra", "Shape", "Kształt", "Look of the crosshair", "Wygląd celownika", 0, "Cross", "Krzyżyk", "Cross with dot", "Krzyżyk z kropką", "Dot", "Kropka", "Circle", "Kółko", "Letter T", "Litera T"),
+        Opt.slider("size", "Size", "Rozmiar", "Size of the whole crosshair", "Wielkość całego celownika", 50, 300, 10, 100, "%"),
+        Opt.slider("gap", "Gap", "Przerwa", "Empty space in the middle", "Pusta przestrzeń w środku", 0, 8, 1, 2, ""),
+        Opt.toggle("edge", "Dark edge", "Ciemna obwódka", "Easier to see on a bright background", "Lepiej widać na jasnym tle", false),
+        Opt.slider("clear", "Transparency", "Przezroczystość", "0 is fully visible", "0 to w pełni widoczny", 0, 90, 5, 0, "%"),
+        Opt.color("color", "Color", "Kolor", "Color of the crosshair", "Kolor celownika", Look.COLORS[0]));
+    public static final Addon OUTLINE = new Hidden("outline", "Block outline", "Ramka bloku", "Color and thickness of the frame around a block", "Kolor i grubość ramki wokół bloku", false,
+        Opt.slider("size", "Thickness", "Grubość", "Thickness of the lines", "Grubość linii", 50, 300, 10, 100, "%"),
+        Opt.slider("clear", "Transparency", "Przezroczystość", "0 is fully visible", "0 to w pełni widoczna", 0, 90, 5, 0, "%"),
+        Opt.color("color", "Color", "Kolor", "Color of the frame", "Kolor ramki", Look.COLORS[1]));
+    public static final Addon HITBOX = new Hidden("hitbox", "Hitboxes", "Hitboxy", "Frames showing where a creature or player can be hit", "Ramki pokazujące, gdzie można trafić stworzenie lub gracza", false,
+        Opt.color("color", "Color", "Kolor", "Color of the frames", "Kolor ramek", 0xFFFFFFFF));
+    public static final Addon BRIGHT = new Hidden("bright", "Full brightness", "Pełna jasność", "You see well at night and in caves", "Widzisz dobrze w nocy i w jaskiniach", false,
+        Opt.slider("power", "Strength", "Siła", "How much brighter", "Jak mocno rozjaśnia", 10, 100, 5, 100, "%"));
+    public static final Addon TIME = new Hidden("time", "Own time of day", "Własna pora dnia", "Changes the sky only for you", "Zmienia niebo tylko u Ciebie", false,
+        Opt.slider("hour", "Hour", "Godzina", "Time of day you want to see", "Pora dnia, którą chcesz widzieć", 0, 23, 1, 12, ":00"));
+    public static final Addon RAIN = new Hidden("rain", "No rain", "Bez deszczu", "Does not draw rain and snow", "Nie rysuje deszczu i śniegu", false);
+    public static final Addon FIRE = new Hidden("fire", "Low fire", "Niski ogień", "Fire covers less of the screen when you burn", "Gdy płoniesz, ogień mniej zasłania ekran", false,
+        Opt.slider("low", "How low", "Jak nisko", "The more, the less fire you see", "Im więcej, tym mniej ognia widać", 10, 50, 5, 30, "%"));
+    public static final Addon PUMPKIN = new Hidden("pumpkin", "No pumpkin frame", "Dynia bez ramki", "A pumpkin on your head does not cover the view", "Dynia na głowie nie zasłania widoku", false);
+    public static final Addon SCORES = new Hidden("scores", "Hide scoreboard", "Ukryj tabelę", "Hides the server table on the right side", "Chowa tabelę serwera z prawej strony ekranu", false);
+    public static final Addon BOSS = new Hidden("boss", "Hide boss bar", "Ukryj pasek bossa", "Hides the bars at the top of the screen", "Chowa paski u góry ekranu", false);
+    public static final Addon TOASTS = new Hidden("toasts", "Hide pop-ups", "Bez powiadomień", "Hides recipe and advancement pop-ups in the corner", "Chowa okienka przepisów i osiągnięć w rogu", false);
+    public static final Addon CHATTIME = new Hidden("chattime", "Time in chat", "Godzina na czacie", "Adds the time before every message", "Dodaje godzinę przed każdą wiadomością", false);
+    public static final Addon TABPING = new Hidden("tabping", "Ping in numbers", "Ping w liczbach", "The player list shows numbers instead of bars", "Lista graczy pokazuje liczby zamiast kresek", false);
+    public static final Addon OWNNAME = new Hidden("ownname", "Own nickname", "Własny nick", "You see your own nickname in third person", "Widzisz swój nick w widoku zza postaci", false);
+    public static final List<Addon> ALL = List.of(FPS, PING, CPS, COORDS, BIOME, KEYS, ARMOR, EFFECTS, CLOCK, SESSION, COMPASS, SPEED, DAY, COUNT, TARGET, LIGHT, DEATH, MEMORY, SERVER, COMBO, REACH, FOOD, ARROWS,
+        ZOOM, FREELOOK, WAYPOINTS, SPRINT, CROSSHAIR, OUTLINE, HITBOX, BRIGHT, TIME, RAIN, FIRE, PUMPKIN, SCORES, BOSS, TOASTS, CHATTIME, TABPING, OWNNAME);
 
     public final String id;
-    /** Czy rysuje coś na ekranie gry (ma położenie i ustawienia wyglądu). */
+    /** Czy rysuje coś na ekranie gry (ma położenie). */
     public final boolean visible;
     private final boolean startOn;
     private final double startX, startY;
     public boolean on;
     public double x, y;
-    /** Przezroczystość tła i rozmiar w procentach oraz numer koloru z Look.COLORS. */
-    public int clear = 40, size = 100, color, back;
-    /** Dodatkowe ustawienie: siła przybliżenia albo kształt celownika. */
-    public int extra, extraMin, extraMax;
-    private int startExtra;
+    /** Skrót, który włącza i wyłącza dodatek. */
+    public InputConstants.Key key = InputConstants.UNKNOWN;
+    final List<Opt> opts = new ArrayList<>();
 
-    Addon(String id, boolean visible, boolean on, double x, double y) {
+    Addon(String id, boolean visible, boolean on, double x, double y, Opt... opts) {
         this.id = id;
         this.visible = visible;
         this.on = startOn = on;
         this.x = startX = x;
         this.y = startY = y;
+        this.opts.addAll(List.of(opts));
+        if (visible) this.opts.addAll(List.of(
+            Opt.slider("size", "Size", "Rozmiar", "Size of the whole add-on", "Wielkość całego dodatku", 50, 200, 5, 100, "%"),
+            Opt.slider("clear", "Background transparency", "Przezroczystość tła", "100 removes the background", "100 całkiem usuwa tło", 0, 100, 5, 40, "%"),
+            Opt.slider("corner", "Rounded corners", "Zaokrąglenie rogów", "0 gives square corners", "0 daje kwadratowe rogi", 0, 10, 1, 5, ""),
+            Opt.color("color", "Text color", "Kolor tekstu", "Color of letters and numbers", "Kolor liter i cyfr", Look.COLORS[0]),
+            Opt.color("back", "Background color", "Kolor tła", "Color under the text", "Kolor pod tekstem", 0xFF0A0D18)));
+    }
+
+    /** Ustawienie o podanej nazwie; nazwy są stałe w kodzie, więc brak oznacza błąd w modzie. */
+    public final Opt opt(String id) {
+        for (Opt o : opts) if (o.id.equals(id)) return o;
+        throw new IllegalArgumentException(this.id + "." + id);
     }
 
     abstract String name();
     abstract String about();
+    /** Klawisz z ustawień gry, jeśli dodatek działa tylko wtedy, gdy się go użyje. */
+    KeyMapping mapping() { return this == ZOOM ? Zorza.zoomKey : this == FREELOOK ? Zorza.lookKey : this == WAYPOINTS ? Zorza.wayKey : null; }
     /** Wymiary i rysunek w pikselach; pióro ma już ustawiony rozmiar dodatku. */
     float width(Pen p) { return 0; }
     float height(Pen p) { return 0; }
@@ -164,30 +210,16 @@ public abstract class Addon {
         y = startY;
     }
 
-    final void resetLook() {
-        clear = 40;
-        size = 100;
-        color = back = 0;
-        extra = startExtra;
-        if (!visible) clear = 0;
-    }
+    final void resetLook() { opts.forEach(Opt::reset); }
 
-    final void extra(int min, int max, int start) {
-        extraMin = min;
-        extraMax = max;
-        extra = startExtra = start;
-    }
-
-    /** Czy ma własną stronę ustawień. */
-    final boolean gear() { return visible || this == ZOOM || this == CROSSHAIR || this == OUTLINE; }
-
-    final int text() { return Look.COLORS[color]; }
+    final int text() { return opt("color").v; }
     final int soft() { return Pen.alpha(text(), 0.62); }
-    final int back() { return Pen.alpha(Look.back(back), 1 - clear / 100.0); }
+    final int back() { return Pen.alpha(opt("back").v, 1 - opt("clear").v / 100.0); }
+    final float corner(Pen p) { return opt("corner").v * p.u; }
 
     final Pen pen(Pen p) {
-        p.u = p.gui * size / 100f;
-        p.smooth = Look.smooth;
+        p.u = p.gui * opt("size").v / 100f;
+        p.smooth = Look.SMOOTH.on();
         return p;
     }
     final float left(Pen p) { return Math.round(x * Math.max(0, p.width - width(pen(p)))); }
@@ -201,6 +233,7 @@ public abstract class Addon {
     public static void drawAll(GuiGraphicsExtractor g) {
         LEFT.update(mc().options.keyAttack.isDown());
         RIGHT.update(mc().options.keyUse.isDown());
+        if (!sample && ZOOM.opt("hud").on() && Zoom.held()) return;
         try (Pen p = new Pen(g)) {
             for (Addon a : ALL) {
                 if (!a.on || !a.visible) continue;
@@ -212,6 +245,16 @@ public abstract class Addon {
                     System.err.println("[Zorza] " + a.id + ": " + e);
                 }
             }
+            p.smooth = true;
+            if (!sample) Note.paint(p);
+        }
+    }
+
+    public static void tabPing(GuiGraphicsExtractor g, int right, int middle, int ping) {
+        try (Pen p = new Pen(g)) {
+            String s = ping < 0 ? "?" : "" + Math.min(ping, 9999);
+            int color = ping < 0 ? Look.MUTED : ping < 100 ? 0xFF3DDC97 : ping < 250 ? 0xFFFACC15 : 0xFFFB7185;
+            p.text(s, right * p.gui - p.width(s, 6, true), middle * p.gui, 6, true, color);
         }
     }
 
@@ -228,16 +271,18 @@ public abstract class Addon {
         };
     }
 
-    private abstract static class Hidden extends Addon {
-        private final String en, pl;
-        Hidden(String id, String en, String pl) {
-            super(id, false, true, 0, 0);
-            clear = 0;
+    /** Dodatek, który zmienia samą grę i nie ma miejsca na ekranie. */
+    private static final class Hidden extends Addon {
+        private final String en, pl, aboutEn, aboutPl;
+        Hidden(String id, String en, String pl, String aboutEn, String aboutPl, boolean on, Opt... opts) {
+            super(id, false, on, 0, 0, opts);
             this.en = en;
             this.pl = pl;
+            this.aboutEn = aboutEn;
+            this.aboutPl = aboutPl;
         }
-        final void off() { on = false; }
         String name() { return t(en, pl); }
+        String about() { return t(aboutEn, aboutPl); }
     }
 
     /** Jedna linijka: wartość i przygaszona jednostka. */
@@ -267,7 +312,7 @@ public abstract class Addon {
         void paint(Pen p, float x, float y) {
             String v = value(), n = unit.get();
             if (v.isEmpty()) return;
-            p.round(x, y, width(p), height(p), 5 * p.u, back());
+            p.round(x, y, width(p), height(p), corner(p), back());
             p.text(v, x + 6 * p.u, y + 8 * p.u, 9, true, text());
             if (!n.isEmpty()) p.text(n, x + 9 * p.u + p.width(v, 9, true), y + 8 * p.u, 8, false, soft());
         }
@@ -282,7 +327,7 @@ public abstract class Addon {
         float height(Pen p) { return 20 * p.u; }
         void paint(Pen p, float x, float y) {
             float w = width(p), mid = x + w / 2;
-            p.round(x, y, w, height(p), 5 * p.u, back());
+            p.round(x, y, w, height(p), corner(p), back());
             double yaw = mc().player == null ? 180 : mc().player.getYRot();
             String[] names = {t("S", "Pd"), t("W", "Zach"), t("N", "Pn"), t("E", "Wsch")};
             for (int a = 0; a < 360; a += 15) {
@@ -297,38 +342,82 @@ public abstract class Addon {
         }
     }
 
-    public static int outlineColor() { return Pen.alpha(OUTLINE.text(), 1 - OUTLINE.clear / 100.0); }
+    public static int outlineColor() { return Pen.alpha(OUTLINE.text(), 1 - OUTLINE.opt("clear").v / 100.0); }
 
     public static void crosshair(GuiGraphicsExtractor g) {
         try (Pen p = new Pen(g)) { crosshair(p, p.width / 2f, p.height / 2f); }
     }
 
-    /** Kształty: krzyżyk, krzyżyk z kropką, kropka, kółko z kropką, litera T. */
     static void crosshair(Pen p, float x, float y) {
         Addon a = CROSSHAIR;
-        int s = a.extra, c = Pen.alpha(a.text(), 1 - a.clear / 100.0);
-        float u = p.gui * a.size / 100f;
-        int t = Math.max(1, Math.round(u)), len = Math.round(4 * u), gap = Math.round((s == 0 ? 0 : 2) * u) , l = Math.round(x - t / 2f), o = Math.round(y - t / 2f);
+        int c = Pen.alpha(a.text(), 1 - a.opt("clear").v / 100.0);
+        float u = p.gui * a.opt("size").v / 100f;
+        int edge = Math.max(1, Math.round(u / 2));
+        if (a.opt("edge").on()) crosshair(p, x, y, u, edge, Pen.alpha(0xFF000000, (c >>> 24) / 255.0 * 0.7));
+        crosshair(p, x, y, u, 0, c);
+    }
+
+    private static void crosshair(Pen p, float x, float y, float u, int e, int c) {
+        int s = CROSSHAIR.opt("extra").v, t = Math.max(1, Math.round(u)), len = Math.round(4 * u), gap = Math.round(CROSSHAIR.opt("gap").v * u), l = Math.round(x - t / 2f), o = Math.round(y - t / 2f);
         if (s == 0 || s == 1 || s == 4) {
-            p.rect(l - gap - len, o, len, t, c);
-            p.rect(l + t + gap, o, len, t, c);
-            p.rect(l, o + t + gap, t, len, c);
-            if (s != 4) p.rect(l, o - gap - len, t, len, c);
-        }
-        if (s == 0) p.rect(l, o, t, t, c);
-        if (s == 1) p.rect(l, o, t, t, c);
-        if (s == 2 || s == 3) {
-            int d = Math.max(2, Math.round(2 * u));
+            p.rect(l - gap - len - e, o - e, len + 2 * e, t + 2 * e, c);
+            p.rect(l + t + gap - e, o - e, len + 2 * e, t + 2 * e, c);
+            p.rect(l - e, o + t + gap - e, t + 2 * e, len + 2 * e, c);
+            if (s != 4) p.rect(l - e, o - gap - len - e, t + 2 * e, len + 2 * e, c);
+            if (s == 1 || gap == 0) p.rect(l - e, o - e, t + 2 * e, t + 2 * e, c);
+        } else {
+            int d = Math.max(2, Math.round(2 * u)) + 2 * e;
             p.round(x - d / 2f, y - d / 2f, d, d, d / 2f, c);
         }
-        if (s == 3) {
-            double r = 5 * u;
-            int n = (int) Math.ceil(r + 1);
-            for (int i = -n; i <= n; i++)
-                for (int j = -n; j <= n; j++) {
-                    double edge = t / 2.0 + 0.5 - Math.abs(Math.hypot(i, j) - r);
-                    if (edge > 0.03) p.rect(Math.round(x) + i, Math.round(y) + j, 1, 1, Pen.alpha(c, edge));
+        if (s != 3) return;
+        double r = (3 + CROSSHAIR.opt("gap").v) * u;
+        int n = (int) Math.ceil(r + t + e);
+        for (int i = -n; i <= n; i++)
+            for (int j = -n; j <= n; j++) {
+                double part = t / 2.0 + e + 0.5 - Math.abs(Math.hypot(i, j) - r);
+                if (part > 0.03) p.rect(Math.round(x) + i, Math.round(y) + j, 1, 1, Pen.alpha(c, part));
+            }
+    }
+
+    /** Serwer, na którym gra gracz: logo z listy serwerów, nazwa albo adres. */
+    private static final class Server extends Addon {
+        Server() {
+            super("server", true, false, 0.8, 0.17,
+                Opt.choice("show", "What to show", "Co pokazywać", "The logo appears if the server is on your server list", "Logo pojawi się, jeśli serwer jest na Twojej liście serwerów", 0,
+                    "Logo and address", "Logo i adres", "Logo and name", "Logo i nazwa", "Logo", "Samo logo", "Address", "Sam adres"),
+                Opt.slider("logo", "Logo size", "Wielkość logo", "Compared to the text", "W porównaniu z tekstem", 50, 300, 10, 100, "%"));
+        }
+        String name() { return t("Server", "Serwer"); }
+        String about() { return t("Logo and address of the server you are on", "Logo i adres serwera, na którym grasz"); }
+        private float logo(Pen p) { return opt("show").v == 3 ? 0 : 16 * opt("logo").v / 100f * p.u; }
+        private String label() {
+            var s = ServerLogo.server();
+            return switch (opt("show").v) {
+                case 2 -> "";
+                case 1 -> s == null ? t("Singleplayer", "Gra jednoosobowa") : s.name;
+                default -> s == null ? t("Singleplayer", "Gra jednoosobowa") : s.ip;
+            };
+        }
+        float width(Pen p) {
+            float l = logo(p), w = p.width(label(), 9, true);
+            return l + w + (l > 0 && w > 0 ? 5 * p.u : 0) + (w > 0 ? 9 : 6) * p.u;
+        }
+        float height(Pen p) { return Math.max(16 * p.u, logo(p) + 6 * p.u); }
+        void paint(Pen p, float x, float y) {
+            float l = logo(p), h = height(p);
+            p.round(x, y, width(p), h, corner(p), back());
+            float at = x + 3 * p.u;
+            if (l > 0) {
+                int s = Math.round(l), lx = Math.round(at), ly = Math.round(y + (h - s) / 2);
+                var icon = ServerLogo.texture();
+                if (icon != null) p.g.blit(GuiPipeline.TEXTURED, icon, lx, ly, 0, 0, s, s, 64, 64, 64, 64, 0xFFFFFFFF);
+                else {
+                    p.round(lx, ly, s, s, s / 4f, Look.accent(), Pen.mix(Look.accent(), 0xFF8B5CF6, 0.75));
+                    p.icon("server", lx + s * 0.15f, ly + s * 0.15f, s * 0.7f, Look.DARK);
                 }
+                at += l + 5 * p.u;
+            } else at += 3 * p.u;
+            p.text(label(), at, y + h / 2, 9, true, text());
         }
     }
 
@@ -354,7 +443,7 @@ public abstract class Addon {
         }
         private void key(Pen p, float ox, float oy, float kx, float ky, float w, float h, String label, boolean down) {
             float x = ox + kx * p.u, y = oy + ky * p.u;
-            p.round(x, y, w * p.u, h * p.u, 5 * p.u, down ? Look.accent() : back());
+            p.round(x, y, w * p.u, h * p.u, corner(p), down ? Look.accent() : back());
             if (!label.isEmpty()) p.center(p.width(label, 9, true) > (w - 4) * p.u ? label.substring(0, 1) : label, x + w * p.u / 2, y + h * p.u / 2, 9, true, down ? Look.DARK : text());
         }
     }
@@ -377,7 +466,7 @@ public abstract class Addon {
         void paint(Pen p, float x, float y) {
             List<ItemStack> items = items();
             if (items.isEmpty()) return;
-            p.round(x, y, width(p), height(p), 5 * p.u, back());
+            p.round(x, y, width(p), height(p), corner(p), back());
             for (int i = 0; i < items.size(); i++) {
                 ItemStack item = items.get(i);
                 float ry = y + (3 + i * 18) * p.u;
@@ -419,7 +508,7 @@ public abstract class Addon {
         void paint(Pen p, float x, float y) {
             List<MobEffectInstance> list = list();
             if (list.isEmpty()) return;
-            p.round(x, y, width(p), height(p), 5 * p.u, back());
+            p.round(x, y, width(p), height(p), corner(p), back());
             for (int i = 0; i < list.size(); i++) {
                 float ry = y + (3 + i * 23) * p.u;
                 int s = Math.round(18 * p.u);

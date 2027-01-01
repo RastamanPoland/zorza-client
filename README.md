@@ -25,7 +25,7 @@ Zorza Client is a hobby launcher for **Minecraft: Java Edition** that installs a
 ## Account data
 
 - The launcher never sees your Microsoft password: sign-in happens on Microsoft's website.
-- Only a Microsoft refresh token is stored locally (`auth.json` in the launcher folder) so you stay signed in. It is not sent anywhere except Microsoft's sign-in endpoint.
+- Only a Microsoft refresh token is stored locally (`auth.json` in the launcher folder) so you stay signed in. On Windows it is encrypted for your Windows account. It is not sent anywhere except Microsoft's sign-in endpoint.
 
 ## Running
 
@@ -52,7 +52,7 @@ Zorza Client to hobbystyczny launcher do **Minecraft: Java Edition**, który ins
 - Loguje kontem Microsoft. Granie offline z dowolnym nickiem działa po jednorazowym zalogowaniu kontem z kupioną grą.
 - Nie rozpowszechnia plików gry i nie zawiera cheatów.
 - Profile z osobnymi folderami gry oraz instalowanie modów pasujących do loadera profilu z Modrinth i CurseForge (CurseForge przez pośrednika z folderu `proxy/` albo z własnym kluczem API).
-- Lokalnie zapisuje tylko token odświeżania Microsoft (`auth.json`), żeby nie trzeba było logować się za każdym razem.
+- Lokalnie zapisuje tylko token odświeżania Microsoft (`auth.json`), żeby nie trzeba było logować się za każdym razem. Na Windowsie jest zaszyfrowany dla Twojego konta Windows.
 
 Modpacki (Modrinth i CurseForge), paczki zasobów i paczki danych, podgląd pełnego opisu i linków.
 

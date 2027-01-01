@@ -1,24 +1,20 @@
 package pl.zorza.mod;
 
+import java.util.List;
+
 /** Wygląd wspólny dla menu i wszystkich dodatków. */
 public final class Look {
-    static final int[] COLORS = {0xFFF4F6FF, 0xFF3DDC97, 0xFF38BDF8, 0xFF9B7BFF, 0xFFF472B6, 0xFFFB7185, 0xFFFB923C, 0xFFFACC15};
-    static final int TEXT = 0xFFF4F6FF, MUTED = 0xFF9AA3C7, DARK = 0xFF0A0D18;
-    /** Przezroczystość menu w procentach: 0 = pełne tło, 90 = prawie niewidoczne. */
-    static int clear = 15;
-    static int accent = 1;
-    static boolean smooth = true;
-    /** Własne menu główne gry. */
-    public static boolean title = true;
+    /** Gotowe kolory w okienku wyboru. */
+    static final int[] COLORS = {0xFFF4F6FF, 0xFF3DDC97, 0xFF38BDF8, 0xFF9B7BFF, 0xFFF472B6, 0xFFFB7185, 0xFFFB923C, 0xFFFACC15, 0xFF0A0D18, 0xFF64748B};
+    static final int TEXT = 0xFFF4F6FF, MUTED = 0xFF9AA3C7, DARK = 0xFF0A0D18, DANGER = 0xFFFB7185;
 
-    /** Kolor tła dodatku: 0 to prawie czarny, reszta to przyciemnione kolory tekstu. */
-    static int back(int i) { return i == 0 ? 0xFF0A0D18 : Pen.mix(COLORS[i], 0xFF0A0D18, 0.5); }
+    static final Opt CLEAR = Opt.slider("clear", "Menu transparency", "Przezroczystość menu", "How much of the game shows through this menu", "Jak mocno widać grę przez to menu", 0, 90, 5, 15, "%");
+    static final Opt ACCENT = Opt.color("accent", "Main color", "Kolor główny", "Color of buttons, switches and highlights", "Kolor przycisków, przełączników i wyróżnień", COLORS[1]);
+    static final Opt SMOOTH = Opt.toggle("smooth", "Smooth font in the game", "Gładka czcionka w grze", "Off: add-ons use the Minecraft font", "Po wyłączeniu dodatki używają czcionki Minecrafta", true);
+    public static final Opt TITLE = Opt.toggle("title", "Zorza main menu", "Menu główne Zorzy", "Off: the normal Minecraft main menu", "Po wyłączeniu wraca zwykłe menu główne Minecrafta", true);
+    static final Opt NOTES = Opt.toggle("notes", "Messages about shortcuts", "Napis po użyciu skrótu", "Shows for a moment what a key turned on or off", "Przez chwilę pokazuje, co klawisz włączył lub wyłączył", true);
+    static final Opt SNAP = Opt.toggle("snap", "Snapping", "Przyciąganie", "While arranging, add-ons stick to edges, the center and each other", "Przy układaniu dodatki przyklejają się do krawędzi, środka i do siebie", true);
+    static final List<Opt> ALL = List.of(CLEAR, ACCENT, SMOOTH, TITLE, NOTES, SNAP);
 
-    static int accent() { return COLORS[accent]; }
-    static void reset() {
-        clear = 15;
-        accent = 1;
-        smooth = true;
-        title = true;
-    }
+    static int accent() { return ACCENT.v; }
 }

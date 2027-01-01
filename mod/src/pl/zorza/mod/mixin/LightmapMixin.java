@@ -13,6 +13,6 @@ abstract class LightmapMixin {
     /** Jasność jak po miksturze widzenia w ciemności, tylko bez efektu na graczu. */
     @Inject(method = "extract", at = @At("TAIL"))
     private void zorza$bright(LightmapRenderState state, float part, CallbackInfo ci) {
-        if (Addon.BRIGHT.on) state.nightVisionEffectIntensity = 1;
+        if (Addon.BRIGHT.on) state.nightVisionEffectIntensity = Math.max(state.nightVisionEffectIntensity, Addon.BRIGHT.opt("power").v / 100f);
     }
 }

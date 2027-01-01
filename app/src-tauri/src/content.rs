@@ -237,7 +237,7 @@ fn safe_file_name(name: &str, exts: &[&str]) -> Result<String, String> {
     let name = name.replace('\\', "/");
     let base = name.rsplit('/').next().unwrap_or_default().to_string();
     let lower = base.to_lowercase();
-    if base.is_empty() || base.starts_with('.') || !exts.iter().any(|e| lower.ends_with(e)) {
+    if base.is_empty() || base.starts_with('.') || base.contains([':', '\0']) || !exts.iter().any(|e| lower.ends_with(e)) {
         return Err(tr!("Unexpected file name: {base}", "Nieoczekiwana nazwa pliku: {base}"));
     }
     Ok(base)
@@ -256,7 +256,8 @@ pub fn safe_join(base: &Path, rel: &str) -> Result<PathBuf, String> {
         if part.is_empty() || part == "." {
             continue;
         }
-        if part == ".." || part.contains(':') {
+        // Windows obcina kropki i spacje z konca nazwy, wiec ".. " tez prowadzi wyzej
+        if part.trim_end_matches(['.', ' ']).is_empty() || part.contains([':', '\0']) {
             return Err(bad());
         }
         match Path::new(part).components().next() {
@@ -1229,19 +1230,35 @@ pub fn check_mods(game_dir: &Path, loader: &str, game_version: &str) -> Vec<Prob
 // ------------------------------------------------------------------ modpacki
 
 fn read_zip_entry(zip: &mut zip::ZipArchive<std::fs::File>, name: &str) -> Option<String> {
-    let mut entry = zip.by_name(name).ok()?;
     let mut text = String::new();
-    entry.read_to_string(&mut text).ok()?;
+    zip.by_name(name).ok()?.take(64 << 20).read_to_string(&mut text).ok()?;
     Some(text)
+}
+
+/// Najwiecej, ile moga zajac wypakowane pliki modpacka (spreparowany zip potrafi rozwinac sie w terabajty).
+const MAX_UNPACKED: u64 = 8 << 30;
+
+/// Programy i skroty Windows nie sa czescia modpacka, a ktos moglby je z ciekawosci uruchomic.
+fn is_program(name: &str) -> bool {
+    let name = name.trim_end_matches(['.', ' ']).to_lowercase();
+    ["exe", "com", "scr", "pif", "msi", "bat", "cmd", "ps1", "vbs", "vbe", "wsf", "hta", "lnk", "url", "reg"].iter().any(|e| name.rsplit_once('.').is_some_and(|(_, x)| x == *e))
+}
+
+/// Strony, z ktorych wolno pobierac pliki modpacka Modrinth (lista z opisu formatu .mrpack).
+fn pack_host(url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|u| {
+        u.scheme() == "https" && u.port().is_none() && matches!(u.host_str(), Some("cdn.modrinth.com" | "github.com" | "raw.githubusercontent.com" | "gitlab.com"))
+    })
 }
 
 fn extract_overrides(zip: &mut zip::ZipArchive<std::fs::File>, prefix: &str, game_dir: &Path) -> Result<usize, String> {
     let prefix = format!("{}/", prefix.trim_matches('/'));
     let mut count = 0;
+    let mut left = MAX_UNPACKED;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
         let name = entry.name().replace('\\', "/");
-        if entry.is_dir() || !name.starts_with(&prefix) || name == prefix {
+        if entry.is_dir() || !name.starts_with(&prefix) || name == prefix || is_program(&name) {
             continue;
         }
         let target = safe_join(game_dir, &name[prefix.len()..])?;
@@ -1249,7 +1266,8 @@ fn extract_overrides(zip: &mut zip::ZipArchive<std::fs::File>, prefix: &str, gam
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
         let mut out = std::fs::File::create(&target).map_err(|e| e.to_string())?;
-        std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+        let size = std::io::copy(&mut (&mut entry).take(left + 1), &mut out).map_err(|e| e.to_string())?;
+        left = left.checked_sub(size).ok_or_else(|| tr!("The modpack is too large after unpacking", "Modpack po rozpakowaniu jest za duży"))?;
         count += 1;
     }
     Ok(count)
@@ -1280,12 +1298,17 @@ pub async fn install_modpack_file(path: &Path, game_dir: &Path, rep: &dyn Report
             if f["env"]["client"] == "unsupported" {
                 continue;
             }
-            let url = arr(&f["downloads"]).iter().map(s).find(|u| u.starts_with("https://"))
+            let url = arr(&f["downloads"]).iter().map(s).find(|u| pack_host(u))
                 .ok_or_else(|| tr!("No safe download address for {}", "Brak bezpiecznego adresu pobierania dla {}", s(&f["path"])))?;
+            let path = s(&f["path"]);
+            let sha1 = s(&f["hashes"]["sha1"]);
+            if sha1.len() != 40 || is_program(&path) {
+                return Err(tr!("Unsafe file in the modpack: {path}", "Niebezpieczny plik w modpacku: {path}"));
+            }
             tasks.push(Task {
                 url,
-                dest: safe_join(game_dir, &s(&f["path"]))?,
-                sha1: f["hashes"]["sha1"].as_str().map(str::to_string),
+                dest: safe_join(game_dir, &path)?,
+                sha1: Some(sha1),
                 size: f["fileSize"].as_u64(),
             });
         }
@@ -1500,7 +1523,7 @@ pub fn list_packs(folder: &Path, index_path: &Path) -> Vec<InstalledFile> {
 }
 
 pub fn remove_pack(folder: &Path, index_path: &Path, name: &str) -> Result<(), String> {
-    if name.is_empty() || name.contains('/') || name.contains('\\') || name == "." || name == ".." {
+    if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains(':') || name == "." || name == ".." {
         return Err(tr!("Invalid name: {name}", "Nieprawidłowa nazwa: {name}"));
     }
     let path = folder.join(name);
@@ -1535,6 +1558,21 @@ pub fn list_worlds(game_dir: &Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn safe_modpack_files() {
+        for (url, ok) in [
+            ("https://cdn.modrinth.com/data/a.jar", true), ("https://github.com/a/b.jar", true), ("http://cdn.modrinth.com/a.jar", false),
+            ("https://cdn.modrinth.com.zly.pl/a.jar", false), ("https://cdn.modrinth.com@zly.pl/a.jar", false), ("https://zly.pl/a.jar", false),
+        ] {
+            assert_eq!(pack_host(url), ok, "{url}");
+        }
+        assert!(is_program("overrides/Start.EXE") && is_program("a.bat. ") && !is_program("config/exe.json") && !is_program("kubejs/a.js"));
+        for bad in [".. /x", "a/.. /.. /x", "mods/...", "a:b"] {
+            assert!(safe_join(Path::new("/gra"), bad).is_err(), "{bad}");
+        }
+        assert!(safe_file_name("a:b.jar", &[".jar"]).is_err());
+    }
 
     #[test]
     fn safe_paths() {

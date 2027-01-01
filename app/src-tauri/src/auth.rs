@@ -88,6 +88,9 @@ fn load_store() -> Store {
         return Store::default();
     };
     let mut accounts: Vec<SavedAccount> = serde_json::from_value(v["accounts"].clone()).unwrap_or_default();
+    for a in &mut accounts {
+        a.refresh_token = unprotect(&a.refresh_token);
+    }
     accounts.retain(|a| !a.refresh_token.is_empty());
     let mut active = v["active"].as_str().unwrap_or_default().to_string();
     if accounts.is_empty() {
@@ -116,12 +119,77 @@ fn save_store(store: &Store) {
         .or(store.accounts.first())
         .map(|a| a.refresh_token.clone())
         .unwrap_or_default();
-    let data = json!({"accounts": store.accounts, "active": store.active, "refresh_token": active_token});
-    let _ = std::fs::write(&path, serde_json::to_string_pretty(&data).unwrap_or_default());
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    let mut accounts = store.accounts.clone();
+    for a in &mut accounts {
+        a.refresh_token = protect(&a.refresh_token);
+    }
+    // na Windowsie nie zostawiamy jawnej kopii; wersja w Pythonie poprosi wtedy o zwykle logowanie
+    let plain = if cfg!(windows) { String::new() } else { active_token };
+    let data = json!({"accounts": accounts, "active": store.active, "refresh_token": plain});
+    let _ = crate::profiles::write_private(&path, serde_json::to_string_pretty(&data).unwrap_or_default().as_bytes());
+}
+
+const SEALED: &str = "dpapi:";
+
+/// Szyfruje token kluczem konta Windows, wiec skopiowany auth.json nie dziala na innym komputerze ani u innego uzytkownika.
+/// Na Linuksie i macOS plik chronia prawa dostepu (0600).
+#[cfg(windows)]
+fn protect(token: &str) -> String {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    match dpapi(token.as_bytes(), true) {
+        Some(data) => format!("{SEALED}{}", STANDARD.encode(data)),
+        None => token.to_string(),
+    }
+}
+
+/// Odczyt tokenu; stary, jawny zapis tez dziala. Pusty wynik = trzeba zalogowac sie ponownie.
+#[cfg(windows)]
+fn unprotect(saved: &str) -> String {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let Some(data) = saved.strip_prefix(SEALED) else { return saved.to_string() };
+    STANDARD.decode(data).ok().and_then(|d| dpapi(&d, false)).and_then(|d| String::from_utf8(d).ok()).unwrap_or_default()
+}
+
+#[cfg(windows)]
+fn dpapi(data: &[u8], seal: bool) -> Option<Vec<u8>> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
+    use std::ptr::{null, null_mut};
+    let input = CRYPT_INTEGER_BLOB { cbData: u32::try_from(data.len()).ok()?, pbData: data.as_ptr().cast_mut() };
+    let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: null_mut() };
+    // SAFETY: wejscie zyje do konca wywolania, a bufor wyniku przydziela system i zwalniamy go przez LocalFree
+    unsafe {
+        let ok = if seal {
+            CryptProtectData(&input, null(), null(), null(), null(), CRYPTPROTECT_UI_FORBIDDEN, &mut out)
+        } else {
+            CryptUnprotectData(&input, null_mut(), null(), null(), null(), CRYPTPROTECT_UI_FORBIDDEN, &mut out)
+        };
+        if ok == 0 || out.pbData.is_null() {
+            return None;
+        }
+        let result = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
+        LocalFree(out.pbData.cast());
+        Some(result)
+    }
+}
+
+#[cfg(not(windows))]
+fn protect(token: &str) -> String {
+    token.to_string()
+}
+
+#[cfg(not(windows))]
+fn unprotect(saved: &str) -> String {
+    if saved.starts_with(SEALED) { String::new() } else { saved.to_string() }
+}
+
+/// Jednorazowo zamienia jawne tokeny ze starszych wersji na zaszyfrowane.
+pub fn secure_store() {
+    if cfg!(windows) && std::fs::read_to_string(auth_file()).is_ok_and(|t| !t.contains(SEALED)) {
+        let store = load_store();
+        if !store.accounts.is_empty() {
+            save_store(&store);
+        }
     }
 }
 
@@ -487,5 +555,16 @@ mod tests {
         assert!(!offline_info().active && offline_info().name == "Gracz_1");
         remove_account("1");
         assert!(!offline_info().allowed);
+    }
+
+    #[test]
+    fn saved_token_is_protected() {
+        let sealed = protect("tajny-token");
+        assert_eq!(unprotect(&sealed), "tajny-token");
+        assert_eq!(unprotect("stary-jawny"), "stary-jawny");
+        assert_eq!(unprotect("dpapi:zepsute"), "");
+        if cfg!(windows) {
+            assert!(sealed.starts_with(SEALED) && !sealed.contains("tajny"));
+        }
     }
 }

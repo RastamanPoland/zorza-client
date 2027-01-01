@@ -4,80 +4,80 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
+import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.loader.api.FabricLoader;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 
 /** Ustawienia w config/zorza.json. Uszkodzony plik oznacza ustawienia domyślne, nigdy błąd gry. */
 final class Config {
-    private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("zorza.json");
+    private static final Path DIR = FabricLoader.getInstance().getConfigDir();
+    private static final long MAX = 2_000_000;
 
     static void load() {
-        try {
-            if (!Files.exists(FILE)) return;
-            JsonObject all = JsonParser.parseString(Files.readString(FILE)).getAsJsonObject();
-            if (all.get("look") instanceof JsonObject o) {
-                Look.clear = (int) number(o, "clear", 0, 90, Look.clear);
-                Look.accent = (int) number(o, "accent", 0, Look.COLORS.length - 1, Look.accent);
-                Look.smooth = yes(o, "smooth", Look.smooth);
-                Look.title = yes(o, "title", Look.title);
+        JsonObject all = read("zorza.json");
+        if (all.get("look") instanceof JsonObject o) for (Opt p : Look.ALL) p.load(o.get(p.id));
+        for (Addon a : Addon.ALL) {
+            if (!(all.get(a.id) instanceof JsonObject o)) continue;
+            if (o.get("on") instanceof JsonPrimitive v && v.isBoolean()) a.on = v.getAsBoolean();
+            a.x = part(o.get("x"), a.x);
+            a.y = part(o.get("y"), a.y);
+            if (o.get("key") instanceof JsonPrimitive v && v.isString()) {
+                try {
+                    a.key = InputConstants.getKey(v.getAsString());
+                } catch (RuntimeException e) {
+                    a.key = InputConstants.UNKNOWN;
+                }
             }
-            for (Addon a : Addon.ALL) {
-                if (!(all.get(a.id) instanceof JsonObject o)) continue;
-                a.on = yes(o, "on", a.on);
-                a.x = number(o, "x", 0, 1, a.x);
-                a.y = number(o, "y", 0, 1, a.y);
-                a.clear = (int) number(o, "clear", 0, 100, a.clear);
-                a.size = (int) number(o, "size", 50, a.visible ? 200 : 300, a.size);
-                a.back = (int) number(o, "back", 0, Look.COLORS.length - 1, a.back);
-                a.extra = (int) number(o, "extra", a.extraMin, a.extraMax, a.extra);
-                a.color = (int) number(o, "color", 0, Look.COLORS.length - 1, a.color);
-            }
-        } catch (Exception e) {
-            System.err.println("[Zorza] config: " + e);
+            for (Opt p : a.opts) p.load(o.get(p.id));
         }
     }
 
     static void save() {
-        try {
-            JsonObject all = new JsonObject(), look = new JsonObject();
-            look.addProperty("clear", Look.clear);
-            look.addProperty("accent", Look.accent);
-            look.addProperty("smooth", Look.smooth);
-            look.addProperty("title", Look.title);
-            all.add("look", look);
-            for (Addon a : Addon.ALL) {
-                JsonObject o = new JsonObject();
-                o.addProperty("on", a.on);
-                if (a.visible) {
-                    o.addProperty("x", a.x);
-                    o.addProperty("y", a.y);
-                    o.addProperty("back", a.back);
-                }
-                if (a.gear()) {
-                    o.addProperty("clear", a.clear);
-                    o.addProperty("size", a.size);
-                    o.addProperty("color", a.color);
-                    if (a.extraMax > 0) o.addProperty("extra", a.extra);
-                }
-                all.add(a.id, o);
+        JsonObject all = new JsonObject(), look = new JsonObject();
+        for (Opt p : Look.ALL) look.add(p.id, p.save());
+        all.add("look", look);
+        for (Addon a : Addon.ALL) {
+            JsonObject o = new JsonObject();
+            o.addProperty("on", a.on);
+            if (a.visible) {
+                o.addProperty("x", a.x);
+                o.addProperty("y", a.y);
             }
-            Files.createDirectories(FILE.getParent());
-            Files.writeString(FILE, new GsonBuilder().setPrettyPrinting().create().toJson(all));
-        } catch (Exception e) {
-            System.err.println("[Zorza] config: " + e);
+            if (a.key != InputConstants.UNKNOWN) o.addProperty("key", a.key.getName());
+            for (Opt p : a.opts) o.add(p.id, p.save());
+            all.add(a.id, o);
+        }
+        write("zorza.json", all);
+    }
+
+    static JsonObject read(String name) {
+        Path file = DIR.resolve(name);
+        try {
+            if (Files.exists(file) && Files.size(file) <= MAX) return JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+        } catch (IOException | RuntimeException e) {
+            System.err.println("[Zorza] " + name + ": " + e);
+        }
+        return new JsonObject();
+    }
+
+    /** Najpierw plik obok, potem podmiana: wyłączenie komputera w trakcie nie zniszczy ustawień. */
+    static void write(String name, JsonObject o) {
+        try {
+            Files.createDirectories(DIR);
+            Path tmp = DIR.resolve(name + ".tmp");
+            Files.writeString(tmp, new GsonBuilder().setPrettyPrinting().create().toJson(o));
+            Files.move(tmp, DIR.resolve(name), StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException | RuntimeException e) {
+            System.err.println("[Zorza] " + name + ": " + e);
         }
     }
 
-    private static double number(JsonObject o, String key, double min, double max, double fallback) {
-        JsonElement v = o.get(key);
-        if (v == null || !v.isJsonPrimitive() || !v.getAsJsonPrimitive().isNumber() || !Double.isFinite(v.getAsDouble())) return fallback;
-        return Math.clamp(v.getAsDouble(), min, max);
-    }
-
-    private static boolean yes(JsonObject o, String key, boolean fallback) {
-        JsonElement v = o.get(key);
-        return v != null && v.isJsonPrimitive() && v.getAsJsonPrimitive().isBoolean() ? v.getAsBoolean() : fallback;
+    private static double part(JsonElement v, double fallback) {
+        return v instanceof JsonPrimitive p && p.isNumber() && Double.isFinite(p.getAsDouble()) ? Math.clamp(p.getAsDouble(), 0, 1) : fallback;
     }
 }

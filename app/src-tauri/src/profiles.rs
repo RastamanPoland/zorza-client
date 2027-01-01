@@ -24,7 +24,25 @@ fn write_json(path: &Path, v: &Value) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let text = serde_json::to_string_pretty(v).map_err(|e| e.to_string())?;
-    std::fs::write(path, text).map_err(|e| tr!("Cannot save {}: {e}", "Nie można zapisać {}: {e}", path.display()))
+    write_private(path, text.as_bytes()).map_err(|e| tr!("Cannot save {}: {e}", "Nie można zapisać {}: {e}", path.display()))
+}
+
+/// Zapis przez plik tymczasowy (przerwany nie psuje starego) i z dostepem tylko dla wlasciciela.
+pub fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".new");
+    let tmp = PathBuf::from(tmp);
+    let _ = std::fs::remove_file(&tmp);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&tmp)?;
+    file.write_all(data)?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&tmp, path)
 }
 
 pub fn safe_pid(pid: &str) -> bool {

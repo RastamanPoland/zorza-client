@@ -1,45 +1,88 @@
 package pl.zorza.mod;
 
+import com.mojang.blaze3d.platform.InputConstants;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.renderer.state.gui.GuiRenderState;
 import net.minecraft.network.chat.Component;
 
+import java.awt.Color;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.DoubleConsumer;
+import java.util.Locale;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.IntConsumer;
-import java.util.function.IntFunction;
-import java.util.function.IntSupplier;
+import java.util.function.IntPredicate;
 
 import static pl.zorza.mod.Zorza.t;
 
-/** Menu pod prawym Shiftem: dodatki, ich wygląd i ustawianie na ekranie. */
+/** Menu pod prawym Shiftem: dodatki, ich ustawienia, waypointy, wygląd i układanie na ekranie. */
 public final class ZorzaScreen extends Screen {
-    /** Wymiary menu w jego własnych jednostkach; na ekran przelicza je „k”, więc menu nie zależy od skali interfejsu gry. */
-    public static final int W = 560, H = 356;
-    private enum Page { ADDONS, LOOK, ADDON, PLACING }
-    /** Miejsce, które reaguje na myszkę. „drag” dostaje położenie myszki w poziomie (0–1). */
-    private record Spot(float x, float y, float w, float h, Runnable click, DoubleConsumer drag) {
+    private enum Page { HUD, GAME, WAYS, LOOK, ADDON, WAY, PLACING }
+    private interface Drag { void to(double x, double y); }
+    /** Miejsce, które reaguje na myszkę. „drag” dostaje położenie myszki w tym miejscu (0–1). */
+    private record Spot(String id, float x, float y, float w, float h, Runnable click, Runnable right, Drag drag) {
         boolean has(double mx, double my) { return mx >= x && mx < x + w && my >= y && my < y + h; }
     }
+    /** Pole, w którym gracz właśnie pisze. */
+    private static final class Field {
+        final String id;
+        final int max;
+        final IntPredicate allowed;
+        final Consumer<String> change;
+        String text;
+        boolean all;
+        Field(String id, String text, int max, IntPredicate allowed, Consumer<String> change) {
+            this.id = id;
+            this.text = text;
+            this.max = max;
+            this.allowed = allowed;
+            this.change = change;
+        }
+    }
+    private record Place(Addon addon, double x, double y, int size) {}
 
-    private Page page = Page.ADDONS;
+    private static final float SIDE = 132;
+    private Page page = Page.HUD, from = Page.HUD;
     private Addon open;
-    /** Zakładka „W grze” zamiast „Na ekranie” i pierwszy widoczny rząd kart. */
-    private boolean game;
-    private int row;
+    private Ways.Way way;
+    private String search = "";
+    private Field field;
     private final List<Spot> spots = new ArrayList<>();
     private Spot dragging;
-    private Addon moved;
-    private double grabX, grabY, mx, my;
-    private float k, ox, oy;
+    private double mx, my;
+    private float k, ox, oy, w, h, clipTop, clipBottom;
+    private float scroll, scrollMax;
+    /** Czekanie na klawisz: dla dodatku albo dla klawisza z ustawień gry. */
+    private boolean listening;
+    private Addon listenAddon;
+    private KeyMapping listenKey;
+    /** Okienko koloru. */
+    private IntConsumer picking;
+    private String pickName = "";
+    private float hue, sat, val;
+    private Ways.Way deleting;
+    /** Układanie. */
+    private Addon moved, chosen;
+    private double grabX, grabY;
+    private float guideX = -1, guideY = -1;
+    private final ArrayDeque<List<Place>> undo = new ArrayDeque<>();
 
     public ZorzaScreen() { super(Component.literal("Zorza")); }
 
+    public static ZorzaScreen waypoints() {
+        ZorzaScreen s = new ZorzaScreen();
+        s.page = Page.WAYS;
+        return s;
+    }
+
     private double scale() { return Math.max(1, minecraft.getWindow().getGuiScale()); }
-    public static float scaleFor(int w, int h) { return Math.min(w * 0.94f / W, h * (h < 800 ? 0.92f : 0.74f) / H); }
 
     @Override
     public void extractBackground(GuiGraphicsExtractor g) {
@@ -50,14 +93,23 @@ public final class ZorzaScreen extends Screen {
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor g) {
-        mx = minecraft.mouseHandler.getScaledXPos(minecraft.getWindow()) * scale();
-        my = minecraft.mouseHandler.getScaledYPos(minecraft.getWindow()) * scale();
+        aim(minecraft.mouseHandler.getScaledXPos(minecraft.getWindow()), minecraft.mouseHandler.getScaledYPos(minecraft.getWindow()));
         spots.clear();
         Addon.sample = true;
         if (page == Page.PLACING) Addon.drawAll(g);
         try (Pen p = new Pen(g)) {
+            clipTop = 0;
+            clipBottom = p.height;
+            // menu ma stałą wielkość liter, a w małym oknie mieści po prostu mniej kart
+            k = Math.max(1.35f, p.height * 0.8f / 440);
+            w = Math.min(720, p.width * 0.96f / k);
+            h = Math.min(440, p.height * 0.95f / k);
+            ox = Math.round((p.width - w * k) / 2);
+            oy = Math.round((p.height - h * k) / 2);
+            p.u = k;
             if (page == Page.PLACING) placing(p);
             else menu(p);
+            if (picking != null) picker(p);
         } finally {
             Addon.sample = false;
         }
@@ -67,202 +119,499 @@ public final class ZorzaScreen extends Screen {
 
     private float sx(float x) { return ox + x * k; }
     private float sy(float y) { return oy + y * k; }
-    private boolean over(float x, float y, float w, float h) { return dragging == null && mx >= sx(x) && mx < sx(x + w) && my >= sy(y) && my < sy(y + h); }
-    private void spot(float x, float y, float w, float h, Runnable click) { spots.add(new Spot(sx(x), sy(y), w * k, h * k, click, null)); }
+
+    private boolean over(float x, float y, float w, float h) {
+        return dragging == null && mx >= sx(x) && mx < sx(x + w) && my >= Math.max(clipTop, sy(y)) && my < Math.min(clipBottom, sy(y + h));
+    }
+
+    private void spot(String id, float x, float y, float w, float h, Runnable click, Runnable right, Drag drag) {
+        float top = Math.max(clipTop, sy(y)), bottom = Math.min(clipBottom, sy(y + h));
+        if (bottom > top) spots.add(new Spot(id, sx(x), top, w * k, bottom - top, click, right, drag));
+    }
+    private void spot(String id, float x, float y, float w, float h, Runnable click) { spot(id, x, y, w, h, click, null, null); }
+
     private void box(Pen p, float x, float y, float w, float h, float r, int color) { p.round(sx(x), sy(y), w * k, h * k, r * k, color); }
 
-    private void button(Pen p, float x, float y, float w, float h, String label, boolean main, Runnable click) {
+    private void button(Pen p, String id, float x, float y, float w, float h, String icon, String label, int color, Runnable click) {
         boolean over = over(x, y, w, h);
-        box(p, x, y, w, h, 8, main ? over ? Pen.mix(Look.accent(), 0xFFFFFFFF, 0.2) : Look.accent() : over ? 0x40FFFFFF : 0x1FFFFFFF);
-        p.center(label, sx(x + w / 2), sy(y + h / 2), 11, true, main ? Look.DARK : Look.TEXT);
-        spot(x, y, w, h, click);
+        box(p, x, y, w, h, 7, color != 0 ? over ? Pen.mix(color, 0xFFFFFFFF, 0.2) : color : over ? 0x40FFFFFF : 0x1FFFFFFF);
+        int ink = color != 0 ? Pen.on(color) : Look.TEXT;
+        float tw = p.width(label, 10, true) / k, iw = icon == null ? 0 : label.isEmpty() ? 13 : 18, at = x + (w - tw - iw) / 2;
+        if (icon != null) p.icon(icon, sx(at), sy(y + h / 2 - 6.5f), 13 * k, ink);
+        p.text(label, sx(at + iw), sy(y + h / 2), 10, true, ink);
+        spot(id, x, y, w, h, click);
     }
 
     private void toggle(Pen p, float x, float y, boolean on) {
         box(p, x, y, 26, 14, 7, on ? Look.accent() : 0x38FFFFFF);
-        box(p, on ? x + 14 : x + 2, y + 2, 10, 10, 5, on ? Look.DARK : 0xFFC9CFEA);
+        box(p, on ? x + 14 : x + 2, y + 2, 10, 10, 5, on ? Pen.on(Look.accent()) : 0xFFC9CFEA);
     }
 
-    private void slider(Pen p, float y, String label, int min, int max, int step, IntSupplier get, IntConsumer set, IntFunction<String> show) {
-        int v = get.getAsInt();
-        float x = 210, w = 262, part = (v - min) / (float) (max - min);
-        p.text(label, sx(36), sy(y), 11, false, Look.TEXT);
-        box(p, x, y - 2.5f, w, 5, 2.5f, 0x30FFFFFF);
-        box(p, x, y - 2.5f, Math.max(5, w * part), 5, 2.5f, Look.accent());
-        box(p, x + (w - 12) * part, y - 6, 12, 12, 6, 0xFFFFFFFF);
-        String s = show.apply(v);
-        p.text(s, sx(W - 36) - p.width(s, 11, true), sy(y), 11, true, Look.TEXT);
-        spots.add(new Spot(sx(x - 6), sy(y - 11), (w + 12) * k, 22 * k, null,
-            f -> set.accept(Math.clamp(min + Math.round((float) ((Math.clamp((f * (w + 12) - 12) / (w - 12), 0, 1)) * (max - min)) / step) * step, min, max))));
-    }
-
-    private void colors(Pen p, float y, String label, int[] list, int chosen, IntConsumer set) {
-        p.text(label, sx(36), sy(y), 11, false, Look.TEXT);
-        for (int i = 0; i < Look.COLORS.length; i++) {
-            int c = i;
-            float x = 210 + i * 30;
-            if (i == chosen) {
-                box(p, x - 3, y - 12, 24, 24, 12, 0xFFFFFFFF);
-                box(p, x - 1, y - 10, 20, 20, 10, 0xFF151A2C);
-            }
-            box(p, x + (i == chosen ? 1 : 0), y - (i == chosen ? 8 : 9), i == chosen ? 16 : 18, i == chosen ? 16 : 18, 9, list[i]);
-            spot(x - 3, y - 12, 24, 24, () -> set.accept(c));
+    private void input(Pen p, String id, float x, float y, float w, String icon, String value, String hint, int max, IntPredicate allowed, Consumer<String> change) {
+        boolean focus = field != null && field.id.equals(id);
+        box(p, x - 1, y - 1, w + 2, 24, 8, focus ? Look.accent() : 0x30FFFFFF);
+        box(p, x, y, w, 22, 7, 0xFF10152A);
+        float at = x + 8;
+        if (icon != null) {
+            p.icon(icon, sx(at), sy(y + 5), 12 * k, Look.MUTED);
+            at += 17;
         }
+        String s = focus ? field.text : value;
+        float room = (x + w - 8 - at) * k;
+        while (s.length() > 1 && p.width(s, 10, false) > room) s = s.substring(1); // widać koniec, czyli miejsce pisania
+        if (focus && field.all && !s.isEmpty()) p.rect(sx(at) - k, sy(y + 4), p.width(s, 10, false) + 2 * k, 14 * k, Pen.alpha(Look.accent(), 0.4));
+        p.text(s.isEmpty() && !focus ? hint : s, sx(at), sy(y + 11), 10, false, s.isEmpty() && !focus ? Look.MUTED : Look.TEXT);
+        if (focus && System.nanoTime() / 500_000_000L % 2 == 0) p.rect(sx(at) + p.width(s, 10, false) + k, sy(y + 5), Math.max(1, k * 0.8f), 12 * k, Look.accent());
+        spot(id, x, y, w, 22, () -> {
+            field = new Field(id, value, max, allowed, change);
+            field.all = true;
+        });
     }
 
-    // ------------------------------------------------------------ strony
+    // ------------------------------------------------------------ menu
 
     private void menu(Pen p) {
-        k = scaleFor(p.width, p.height);
-        ox = Math.round((p.width - W * k) / 2);
-        oy = Math.round((p.height - H * k) / 2);
-        p.u = k;
-        double full = 1 - Look.clear / 100.0;
-        p.round(ox, oy, W * k, H * k, 16 * k, Pen.alpha(0xFF0B0F1D, full), Pen.alpha(0xFF14122A, full));
+        double full = 1 - Look.CLEAR.v / 100.0;
+        p.round(ox, oy, w * k, h * k, 16 * k, Pen.alpha(0xFF0B0F1D, full), Pen.alpha(0xFF14122A, full));
+        p.rect(sx(SIDE), sy(12), Math.max(1, k * 0.6f), (h - 24) * k, 0x18FFFFFF);
 
-        p.round(sx(16), sy(14), 26 * k, 26 * k, 8 * k, Look.accent(), Pen.mix(Look.accent(), 0xFF8B5CF6, 0.75));
-        p.center("Z", sx(29), sy(27), 15, true, Look.DARK);
-        if (page == Page.ADDON) {
-            p.text(open.name(), sx(52), sy(27), 15, true, Look.TEXT);
-            button(p, W - 104, 15, 88, 24, t("← Back", "← Wróć"), false, () -> page = Page.ADDONS);
-            addon(p);
-            return;
+        p.round(sx(14), sy(14), 26 * k, 26 * k, 8 * k, Look.accent(), Pen.mix(Look.accent(), 0xFF8B5CF6, 0.75));
+        p.center("Z", sx(27), sy(27), 15, true, Look.DARK);
+        p.text("Zorza", sx(48), sy(27), 14, true, Look.TEXT);
+        side(p, 56, "screen", t("On screen", "Na ekranie"), Page.HUD);
+        side(p, 88, "crosshair", t("In game", "W grze"), Page.GAME);
+        side(p, 120, "waypoint", t("Waypoints", "Waypointy"), Page.WAYS);
+        side(p, 152, "look", t("Look", "Wygląd"), Page.LOOK);
+        button(p, "place", 10, h - 38, SIDE - 20, 26, null, t("Arrange", "Ułóż na ekranie"), Look.accent(), () -> go(Page.PLACING));
+
+        switch (page) {
+            case HUD, GAME -> addons(p);
+            case ADDON -> addon(p);
+            case WAYS -> ways(p);
+            case WAY -> way(p);
+            default -> look(p);
         }
-        p.text("Zorza", sx(52), sy(27), 15, true, Look.TEXT);
-        tab(p, W - 298, 96, t("On screen", "Na ekranie"), page == Page.ADDONS && !game, () -> show(false));
-        tab(p, W - 198, 88, t("In game", "W grze"), page == Page.ADDONS && game, () -> show(true));
-        tab(p, W - 106, 90, t("Look", "Wygląd"), page == Page.LOOK, () -> page = Page.LOOK);
-        if (page == Page.LOOK) look(p);
-        else addons(p);
     }
 
-    private void show(boolean game) {
-        page = Page.ADDONS;
-        this.game = game;
-        row = 0;
+    private void side(Pen p, float y, String icon, String label, Page to) {
+        boolean on = page == to || (page == Page.ADDON || page == Page.WAY) && from == to, over = over(8, y, SIDE - 16, 28);
+        box(p, 8, y, SIDE - 16, 28, 8, on ? Pen.alpha(Look.accent(), 0.18) : over ? 0x18FFFFFF : 0);
+        p.icon(icon, sx(16), sy(y + 7), 14 * k, on ? Look.accent() : Look.MUTED);
+        p.text(label, sx(37), sy(y + 14), 10.5f, true, on ? Look.TEXT : Look.MUTED);
+        spot("tab:" + to, 8, y, SIDE - 16, 28, () -> {
+            search = "";
+            go(to);
+        });
     }
 
-    private void tab(Pen p, float x, float w, String label, boolean on, Runnable click) {
-        box(p, x, 15, w, 24, 8, on ? 0x30FFFFFF : over(x, 15, w, 24) ? 0x18FFFFFF : 0);
-        p.center(label, sx(x + w / 2), sy(27), 11, true, on ? Look.TEXT : Look.MUTED);
-        spot(x, 15, w, 24, click);
+    private void go(Page to) {
+        if (to == Page.ADDON || to == Page.WAY) from = page;
+        page = to;
+        scroll = 0;
+        field = null;
+        deleting = null;
+        listening = false;
+        picking = null;
+        chosen = moved = null;
+        guideX = guideY = -1;
+        if (to == Page.PLACING) undo.clear();
+    }
+
+    private void header(Pen p, String title, String about, boolean back) {
+        float x = SIDE + 16;
+        if (back) {
+            button(p, "back", x, 15, 26, 24, "back", "", 0, () -> go(from));
+            x += 34;
+        }
+        p.text(title, sx(x), sy(21), 14, true, Look.TEXT);
+        p.text(p.cut(about, 9, false, (w - x - (page == Page.ADDON ? 120 : 190)) * k), sx(x), sy(36), 9, false, Look.MUTED);
+    }
+
+    /** Otwiera przewijaną część strony. Rysunek wewnątrz zaczyna się od „top − scroll”. */
+    private float begin(Pen p, float top) {
+        clipTop = sy(top);
+        clipBottom = sy(h - 10);
+        p.g.enableScissor(Math.round(sx(SIDE + 1)), Math.round(clipTop), Math.round(sx(w)), Math.round(clipBottom));
+        return top - scroll;
+    }
+
+    private void end(Pen p, float top, float bottom) {
+        p.g.disableScissor();
+        float view = h - 10 - top, all = bottom + scroll - top;
+        clipTop = 0;
+        clipBottom = p.height;
+        scrollMax = Math.max(0, all - view);
+        scroll = Math.clamp(scroll, 0, scrollMax);
+        if (scrollMax <= 0) return;
+        float bar = Math.max(24, view * view / all), y = top + (view - bar) * scroll / scrollMax;
+        box(p, w - 9, top, 4, view, 2, 0x14FFFFFF);
+        box(p, w - 9, y, 4, bar, 2, over(w - 14, top, 14, view) ? Look.TEXT : 0x70FFFFFF);
+        spot("scroll", w - 14, top, 14, view, null, null, (fx, fy) -> scroll = (float) Math.clamp((fy * view - bar / 2) / (view - bar) * scrollMax, 0, scrollMax));
     }
 
     private void addons(Pen p) {
-        String about = t("Click to turn on or off. The gear opens settings.", "Kliknij, żeby włączyć lub wyłączyć. Kółko zębate otwiera ustawienia.");
-        List<Addon> all = Addon.ALL.stream().filter(a -> a.visible != game).toList();
-        int last = lastRow();
-        row = Math.clamp(row, 0, last);
-        for (int i = row * 4; i < Math.min(all.size(), row * 4 + 12); i++) {
-            Addon a = all.get(i);
-            float w = 126, h = 78, x = 16 + i % 4 * (w + 8), y = 52 + (i / 4 - row) * (h + 8);
-            boolean over = over(x, y, w, h);
-            if (over) about = a.about();
-            box(p, x, y, w, h, 10, a.on ? Pen.alpha(Look.accent(), over ? 0.26 : 0.17) : over ? 0x20FFFFFF : 0x12FFFFFF);
-            p.icon(a.id, sx(x + 10), sy(y + 10), 24 * k, a.on ? Look.accent() : Look.MUTED);
-            toggle(p, x + w - 36, y + 12, a.on);
-            p.text(p.cut(a.name(), 11, 84 * k), sx(x + 11), sy(y + 59), 11, true, a.on ? Look.TEXT : 0xFFC2C9E6);
-            spot(x, y, w, h, () -> a.on = !a.on);
-            if (a.gear()) {
-                boolean gear = over(x + w - 30, y + h - 32, 26, 26);
-                if (gear) about = t("Settings: ", "Ustawienia: ") + a.name();
-                if (gear) box(p, x + w - 30, y + h - 32, 26, 26, 8, 0x28FFFFFF);
-                p.icon("gear", sx(x + w - 25), sy(y + h - 27), 16 * k, gear ? Look.TEXT : Look.MUTED);
-                spot(x + w - 30, y + h - 32, 26, 26, () -> {
-                    open = a;
-                    page = Page.ADDON;
-                });
-            }
-        }
-        p.text(p.cut(about, 10, 370 * k), sx(18), sy(332), 10, false, Look.MUTED);
-        if (last > 0) {
-            float part = 250f * 3 / (last + 3);
-            boolean over = over(W - 15, 52, 14, 250) || dragging != null;
-            box(p, W - 10, 52, 4, 250, 2, 0x18FFFFFF);
-            box(p, W - 10, 52 + (250 - part) * row / last, 4, part, 2, over ? Look.TEXT : 0x80FFFFFF);
-            spots.add(new Spot(sx(W - 15), sy(52), 14 * k, 250 * k, null, f -> row = Math.clamp(Math.round((my - sy(52 + part / 2)) / ((250 - part) * k) * last), 0, last)));
-        }
-        if (!game) button(p, W - 156, 319, 140, 26, t("Arrange on screen", "Ustaw na ekranie"), true, () -> page = Page.PLACING);
+        boolean hud = page == Page.HUD;
+        header(p, hud ? t("On screen", "Na ekranie") : t("In game", "W grze"), hud ? t("Information shown while you play", "Informacje widoczne podczas gry") : t("Changes in the game itself", "Zmiany w samej grze"), false);
+        input(p, "search", w - 176, 16, 160, "search", search, t("Search all", "Szukaj wszędzie"), 30, c -> true, s -> {
+            search = s;
+            scroll = 0;
+        });
+        String find = search.strip().toLowerCase(Locale.ROOT);
+        List<Addon> list = Addon.ALL.stream().filter(a -> find.isEmpty() ? a.visible == hud : (a.name() + " " + a.about()).toLowerCase(Locale.ROOT).contains(find)).toList();
+        float left = SIDE + 14, room = w - left - 18;
+        int cols = Math.max(1, (int) ((room + 8) / 178));
+        float cw = (room - 8 * (cols - 1)) / cols, ch = 68, y = begin(p, 52);
+        for (int i = 0; i < list.size(); i++) card(p, list.get(i), left + i % cols * (cw + 8), y + i / cols * (ch + 8), cw, ch);
+        float bottom = y + (list.size() + cols - 1) / cols * (ch + 8);
+        if (list.isEmpty()) p.text(t("Nothing found", "Nic nie znaleziono"), sx(left + 4), sy(y + 14), 10, false, Look.MUTED);
+        end(p, 52, bottom);
     }
 
-    private int lastRow() { return Math.max(0, ((int) Addon.ALL.stream().filter(a -> a.visible != game).count() + 3) / 4 - 3); }
+    private void card(Pen p, Addon a, float x, float y, float cw, float ch) {
+        if (sy(y + ch) < clipTop || sy(y) > clipBottom) return;
+        boolean over = over(x, y, cw, ch);
+        box(p, x, y, cw, ch, 10, a.on ? Pen.alpha(Look.accent(), over ? 0.24 : 0.15) : over ? 0x20FFFFFF : 0x10FFFFFF);
+        p.icon(a.id, sx(x + 10), sy(y + 9), 18 * k, a.on ? Look.accent() : Look.MUTED);
+        p.text(p.cut(a.name(), 10.5f, true, (cw - 74) * k), sx(x + 34), sy(y + 18), 10.5f, true, a.on ? Look.TEXT : 0xFFC9CFEA);
+        toggle(p, x + cw - 35, y + 11, a.on);
+        List<String> lines = p.wrap(a.about(), 8.5f, (cw - 44) * k, 2);
+        for (int i = 0; i < lines.size(); i++) p.text(lines.get(i), sx(x + 10), sy(y + 39 + i * 12), 8.5f, false, Look.MUTED);
+        Runnable settings = () -> {
+            open = a;
+            go(Page.ADDON);
+        };
+        spot("card:" + a.id, x, y, cw, ch, () -> a.on = !a.on, settings, null);
+        boolean gear = over(x + cw - 31, y + ch - 30, 25, 25);
+        if (gear) box(p, x + cw - 31, y + ch - 30, 25, 25, 7, 0x28FFFFFF);
+        p.icon("gear", sx(x + cw - 26), sy(y + ch - 25), 15 * k, gear ? Look.TEXT : Look.MUTED);
+        spot("gear:" + a.id, x + cw - 31, y + ch - 30, 25, 25, settings);
+    }
+
+    // ------------------------------------------------------------ ustawienia
 
     private void addon(Pen p) {
-        box(p, 16, 52, W - 32, 112, 12, 0x14FFFFFF);
-        if (!open.visible) {
-            special(p);
-            bottom(p);
-            return;
+        Addon a = open;
+        header(p, a.name(), a.about(), true);
+        p.text(a.on ? t("On", "Włączone") : t("Off", "Wyłączone"), sx(w - 52) - p.width(a.on ? t("On", "Włączone") : t("Off", "Wyłączone"), 10, true), sy(27), 10, true, a.on ? Look.accent() : Look.MUTED);
+        toggle(p, w - 44, 20, a.on);
+        spot("on", w - 100, 14, 86, 26, () -> a.on = !a.on);
+        float left = SIDE + 14, room = w - left - 18, y = begin(p, 52);
+        if (a.visible || a == Addon.CROSSHAIR || a == Addon.OUTLINE || a == Addon.HITBOX) {
+            box(p, left, y, room, 92, 10, 0x12FFFFFF);
+            preview(p, left + room / 2, y + 46, room);
+            y += 100;
         }
-        // podgląd w prawdziwym rozmiarze, zmniejszony tylko wtedy, gdy się nie mieści
-        open.pen(p);
-        float w = open.width(p), h = open.height(p);
-        if (w > 0 && h > 0) {
-            p.u *= Math.min(1, Math.min(96 * k / h, (W - 60) * k / w));
-            open.paint(p, sx(W / 2f) - open.width(p) / 2, sy(108) - open.height(p) / 2);
-        }
-        p.u = k;
-        p.smooth = true;
-        if (w <= 0) p.center(t("You will see the preview in a world", "Podgląd zobaczysz w świecie"), sx(W / 2f), sy(108), 11, false, Look.MUTED);
-        slider(p, 186, t("Background transparency", "Przezroczystość tła"), 0, 100, 5, () -> open.clear, v -> open.clear = v, v -> v + "%");
-        slider(p, 216, t("Size", "Rozmiar"), 50, 200, 5, () -> open.size, v -> open.size = v, v -> v + "%");
-        colors(p, 250, t("Text color", "Kolor tekstu"), Look.COLORS, open.color, v -> open.color = v);
-        colors(p, 284, t("Background color", "Kolor tła"), BACKS, open.back, v -> open.back = v);
-        bottom(p);
-    }
-
-    private static final int[] BACKS = java.util.stream.IntStream.range(0, Look.COLORS.length).map(i -> i == 0 ? 0xFF2A3048 : Look.back(i)).toArray();
-
-    /** Ustawienia dodatków, które zmieniają samą grę. */
-    private void special(Pen p) {
-        int color = Pen.alpha(open.text(), 1 - open.clear / 100.0);
-        if (open == Addon.ZOOM) {
-            p.center(open.extra + "×", sx(W / 2f), sy(108), 40, true, Look.TEXT);
-            slider(p, 200, t("Zoom strength", "Siła przybliżenia"), open.extraMin, open.extraMax, 1, () -> open.extra, v -> open.extra = v, v -> v + "×");
-            p.text(open.about(), sx(36), sy(236), 10, false, Look.MUTED);
-            return;
-        }
-        if (open == Addon.CROSSHAIR) {
-            Addon.crosshair(p, sx(W / 2f), sy(108));
-            String[] names = {t("Cross", "Krzyżyk"), t("Cross with dot", "Krzyżyk z kropką"), t("Dot", "Kropka"), t("Circle", "Kółko"), t("Letter T", "Litera T")};
-            slider(p, 186, t("Shape", "Kształt"), 0, 4, 1, () -> open.extra, v -> open.extra = v, v -> (v + 1) + "/5");
-            p.center(names[open.extra], sx(W / 2f), sy(152), 10, false, Look.MUTED);
-        } else {
-            float s = 64, x = W / 2f - s / 2, t = 1.6f * open.size / 100f;
-            box(p, x, 76, s, s, 0, 0xFF6B8F4E);
-            for (float[] r : new float[][]{{x, 76, s, t}, {x, 76 + s - t, s, t}, {x, 76 + t, t, s - 2 * t}, {x + s - t, 76 + t, t, s - 2 * t}}) box(p, r[0], r[1], r[2], r[3], 0, color);
-        }
-        float y = open == Addon.CROSSHAIR ? 216 : 190;
-        slider(p, y, open == Addon.CROSSHAIR ? t("Size", "Rozmiar") : t("Thickness", "Grubość"), 50, 300, 10, () -> open.size, v -> open.size = v, v -> v + "%");
-        slider(p, y + 32, t("Transparency", "Przezroczystość"), 0, 90, 5, () -> open.clear, v -> open.clear = v, v -> v + "%");
-        colors(p, y + 66, t("Color", "Kolor"), Look.COLORS, open.color, v -> open.color = v);
-    }
-
-    private void bottom(Pen p) {
-        button(p, 16, 319, 150, 26, t("Restore defaults", "Przywróć domyślne"), false, () -> {
-            open.resetLook();
-            open.resetPlace();
+        if (a == Addon.FREELOOK) y = warning(p, left, y, room, Freelook.banned() ? t("This server forbids freelook, so it is turned off here.", "Ten serwer zakazuje rozglądania się, więc tutaj jest wyłączone.")
+            : t("Some servers ban for freelook. On Hypixel it turns itself off.", "Część serwerów karze za tę funkcję. Na Hypixelu wyłącza się sama."));
+        if (a == Addon.HITBOX || a == Addon.BRIGHT) y = warning(p, left, y, room, t("Check the rules of your server before you use this.", "Zanim użyjesz tego na serwerze, sprawdź jego zasady."));
+        y = bind(p, left, y, room, a, a.mapping());
+        for (Opt o : a.opts) y = option(p, left, y, room, o);
+        button(p, "reset", left, y + 6, 150, 24, null, t("Restore defaults", "Przywróć domyślne"), 0, () -> {
+            a.resetLook();
+            a.resetPlace();
         });
-        button(p, W - 156, 319, 140, 26, open.on ? t("Turn off", "Wyłącz") : t("Turn on", "Włącz"), !open.on, () -> open.on = !open.on);
+        end(p, 52, y + 36);
+    }
+
+    private float warning(Pen p, float x, float y, float room, String text) {
+        box(p, x, y, room, 24, 8, 0x28FACC15);
+        p.text(p.cut(text, 9, false, (room - 20) * k), sx(x + 10), sy(y + 12), 9, false, 0xFFFDE68A);
+        return y + 30;
+    }
+
+    private void preview(Pen p, float cx, float cy, float room) {
+        Addon a = open;
+        if (a.visible) {
+            a.pen(p);
+            float pw = a.width(p), ph = a.height(p);
+            if (pw > 0 && ph > 0) {
+                p.u *= Math.min(1, Math.min(80 * k / ph, (room - 30) * k / pw));
+                a.paint(p, sx(cx) - a.width(p) / 2, sy(cy) - a.height(p) / 2);
+            }
+            p.u = k;
+            p.smooth = true;
+            if (pw <= 0) p.center(t("You will see the preview in a world", "Podgląd zobaczysz w świecie"), sx(cx), sy(cy), 10, false, Look.MUTED);
+        } else if (a == Addon.CROSSHAIR) {
+            box(p, cx - 90, cy - 36, 90, 72, 0, 0xFF87B5E8);
+            box(p, cx, cy - 36, 90, 72, 0, 0xFF3B4A2F);
+            Addon.crosshair(p, sx(cx - 45), sy(cy));
+            Addon.crosshair(p, sx(cx + 45), sy(cy));
+        } else {
+            float s = 60, line = a == Addon.OUTLINE ? 1.6f * a.opt("size").v / 100f : 1.6f, x = cx - s / 2, y = cy - s / 2;
+            int color = a == Addon.OUTLINE ? Addon.outlineColor() : a.text();
+            box(p, x, y, s, s, 0, 0xFF6B8F4E);
+            box(p, x, y, s, line, 0, color);
+            box(p, x, y + s - line, s, line, 0, color);
+            box(p, x, y + line, line, s - 2 * line, 0, color);
+            box(p, x + s - line, y + line, line, s - 2 * line, 0, color);
+        }
+    }
+
+    private static final float ROW = 42;
+
+    private void row(Pen p, float x, float y, float room, String name, String about, float control) {
+        box(p, x, y, room, ROW - 5, 8, over(x, y, room, ROW - 5) ? 0x18FFFFFF : 0x0EFFFFFF);
+        p.text(p.cut(name, 10.5f, true, (room - control - 24) * k), sx(x + 10), sy(y + 12), 10.5f, true, Look.TEXT);
+        p.text(p.cut(about, 8.5f, false, (room - control - 24) * k), sx(x + 10), sy(y + 26), 8.5f, false, Look.MUTED);
+    }
+
+    /** Wiersz ze skrótem klawiszowym. */
+    private float bind(Pen p, float x, float y, float room, Addon a, KeyMapping mapping) {
+        InputConstants.Key key = Binds.get(a, mapping);
+        String taken = Binds.taken(a, mapping, key);
+        boolean wait = listening && listenAddon == a && listenKey == mapping;
+        String about = wait ? t("Press a key or a side mouse button. Esc removes the shortcut.", "Naciśnij klawisz albo boczny przycisk myszy. Esc usuwa skrót.")
+            : taken != null ? t("Also used by: ", "Ten sam klawisz ma też: ") + taken
+            : mapping != null && a != null && a != Addon.WAYPOINTS ? t("The key that starts it", "Klawisz, który to uruchamia")
+            : a == null ? t("Opens and closes this menu", "Otwiera i zamyka to menu") : mapping != null ? t("Opens the list of waypoints", "Otwiera listę waypointów") : t("Turns this on and off during the game", "Włącza i wyłącza w trakcie gry");
+        row(p, x, y, room, a == null ? t("Menu key", "Klawisz menu") : t("Shortcut", "Skrót"), about, 130);
+        if (taken != null && !wait) box(p, x, y, 3, ROW - 5, 1, 0xFFFACC15);
+        button(p, "bind:" + (a == null ? "menu" : a.id), x + room - 130, y + 7, 122, 23, null, wait ? t("Press a key…", "Naciśnij…") : p.cut(Binds.label(key), 10, true, 112 * k), wait ? Look.accent() : 0, () -> {
+            listening = true;
+            listenAddon = a;
+            listenKey = mapping;
+        });
+        return y + ROW;
+    }
+
+    private float option(Pen p, float x, float y, float room, Opt o) {
+        float cw = Math.min(190, room * 0.42f), right = x + room - 10, mid = y + (ROW - 5) / 2;
+        row(p, x, y, room, o.name(), o.about(), o.kind == Opt.Kind.TOGGLE ? 30 : cw);
+        switch (o.kind) {
+            case TOGGLE -> {
+                toggle(p, right - 26, mid - 7, o.on());
+                spot("opt:" + o.id, x, y, room, ROW - 5, () -> o.set(o.on() ? 0 : 1));
+            }
+            case SLIDER -> {
+                float sw = cw - 46, l = right - cw, part = (o.v - o.min) / (float) (o.max - o.min);
+                box(p, l, mid - 2, sw, 4, 2, 0x30FFFFFF);
+                box(p, l, mid - 2, Math.max(4, sw * part), 4, 2, Look.accent());
+                box(p, l + (sw - 12) * part, mid - 6, 12, 12, 6, 0xFFFFFFFF);
+                p.text(o.show(), sx(right) - p.width(o.show(), 10, true), sy(mid), 10, true, Look.TEXT);
+                spot("opt:" + o.id, l - 6, mid - 12, sw + 12, 24, null, null,
+                    (fx, fy) -> o.set(o.min + Math.round((float) (Math.clamp((fx * (sw + 12) - 12) / (sw - 12), 0, 1) * (o.max - o.min)) / o.step) * o.step));
+            }
+            case CHOICE -> {
+                float l = right - cw;
+                button(p, "prev:" + o.id, l, mid - 11, 22, 22, null, "←", 0, () -> o.set(o.v == 0 ? o.max : o.v - 1));
+                button(p, "next:" + o.id, right - 22, mid - 11, 22, 22, null, "→", 0, () -> o.set(o.v == o.max ? 0 : o.v + 1));
+                p.center(p.cut(o.show(), 9.5f, true, (cw - 50) * k), sx(l + cw / 2), sy(mid), 9.5f, true, Look.TEXT);
+            }
+            case COLOR -> colorButton(p, "opt:" + o.id, right - 92, mid - 11, o.v, o.name(), o::set);
+        }
+        return y + ROW;
+    }
+
+    private void colorButton(Pen p, String id, float x, float y, int color, String name, IntConsumer set) {
+        box(p, x, y, 92, 22, 7, over(x, y, 92, 22) ? 0x40FFFFFF : 0x1FFFFFFF);
+        box(p, x + 4, y + 4, 14, 14, 4, 0x60FFFFFF);
+        box(p, x + 5, y + 5, 12, 12, 3, color);
+        p.text(Opt.hex(color), sx(x + 25), sy(y + 11), 10, true, Look.TEXT);
+        spot(id, x, y, 92, 22, () -> {
+            picking = set;
+            pickName = name;
+            pick(color);
+            field = null;
+        });
     }
 
     private void look(Pen p) {
-        slider(p, 76, t("Menu transparency", "Przezroczystość menu"), 0, 90, 5, () -> Look.clear, v -> Look.clear = v, v -> v + "%");
-        colors(p, 108, t("Main color", "Kolor główny"), Look.COLORS, Look.accent, v -> Look.accent = v);
-        p.text(t("Smooth font in the game", "Gładka czcionka w grze"), sx(36), sy(142), 11, false, Look.TEXT);
-        toggle(p, 210, 135, Look.smooth);
-        spot(206, 130, 34, 24, () -> Look.smooth = !Look.smooth);
-        p.text(t("Zorza main menu", "Menu główne Zorzy"), sx(36), sy(172), 11, false, Look.TEXT);
-        toggle(p, 210, 165, Look.title);
-        spot(206, 160, 34, 24, () -> Look.title = !Look.title);
-        box(p, 24, 194, W - 48, 1, 0, 0x20FFFFFF);
-        p.text(t("For all add-ons at once", "Dla wszystkich dodatków naraz"), sx(36), sy(212), 11, true, Look.MUTED);
-        slider(p, 242, t("Background transparency", "Przezroczystość tła"), 0, 100, 5, () -> Addon.FPS.clear, v -> Addon.ALL.stream().filter(a -> a.visible).forEach(a -> a.clear = v), v -> v + "%");
-        slider(p, 276, t("Size", "Rozmiar"), 50, 200, 5, () -> Addon.FPS.size, v -> Addon.ALL.stream().filter(a -> a.visible).forEach(a -> a.size = v), v -> v + "%");
-        button(p, 16, 319, 150, 26, t("Restore defaults", "Przywróć domyślne"), false, () -> {
-            Look.reset();
+        header(p, t("Look", "Wygląd"), t("Colors and appearance of this menu and the add-ons", "Kolory i wygląd tego menu oraz dodatków"), false);
+        float left = SIDE + 14, room = w - left - 18, y = begin(p, 52);
+        y = bind(p, left, y, room, null, Zorza.menuKey);
+        for (Opt o : Look.ALL) y = option(p, left, y, room, o);
+        p.text(t("For all add-ons on screen at once", "Dla wszystkich dodatków na ekranie naraz"), sx(left + 2), sy(y + 12), 10, true, Look.MUTED);
+        y += 24;
+        for (Opt o : Addon.FPS.opts) y = option(p, left, y, room, o.linked(v -> Addon.ALL.stream().filter(a -> a.visible).forEach(a -> a.opt(o.id).set(v))));
+        button(p, "reset", left, y + 6, 150, 24, null, t("Restore defaults", "Przywróć domyślne"), 0, () -> {
+            Look.ALL.forEach(Opt::reset);
             Addon.ALL.stream().filter(a -> a.visible).forEach(Addon::resetLook);
         });
+        end(p, 52, y + 36);
+    }
+
+    // ------------------------------------------------------------ okienko koloru
+
+    private void pick(int color) {
+        float[] c = Color.RGBtoHSB(color >> 16 & 255, color >> 8 & 255, color & 255, null);
+        if (c[1] > 0 && c[2] > 0) hue = c[0];
+        sat = c[1];
+        val = c[2];
+    }
+
+    private int picked() { return 0xFF000000 | Color.HSBtoRGB(hue, sat, val); }
+
+    private void choose(float h, float s, float v) {
+        hue = Math.clamp(h, 0, 0.9999f);
+        sat = s;
+        val = v;
+        field = null;
+        picking.accept(picked());
+    }
+
+    private void picker(Pen p) {
+        spots.clear();
+        p.g.nextStratum();
+        p.rect(0, 0, p.width, p.height, 0x80000000);
+        float pw = 264, ph = 236, x = (w - pw) / 2, y = (h - ph) / 2, s = 132;
+        spots.add(new Spot("outside", 0, 0, p.width, p.height, this::closePicker, null, null));
+        box(p, x - 1, y - 1, pw + 2, ph + 2, 13, 0x40FFFFFF);
+        box(p, x, y, pw, ph, 12, 0xFF10152A);
+        spot("panel", x, y, pw, ph, () -> field = null);
+        p.text(pickName, sx(x + 14), sy(y + 18), 12, true, Look.TEXT);
+
+        // nasycenie w poziomie, jasność w pionie
+        int sxp = Math.round(sx(x + 14)), syp = Math.round(sy(y + 34)), size = Math.round(s * k), step = Math.max(1, size / 160);
+        for (int i = 0; i < size; i += step) p.g.fillGradient(sxp + i, syp, Math.min(sxp + size, sxp + i + step), syp + size, 0xFF000000 | Color.HSBtoRGB(hue, i / (float) size, 1), 0xFF000000);
+        float hx = x + 14 + s * sat, hy = y + 34 + s * (1 - val);
+        box(p, hx - 6, hy - 6, 12, 12, 6, 0xFFFFFFFF);
+        box(p, hx - 4.5f, hy - 4.5f, 9, 9, 4.5f, picked());
+        spot("square", x + 14, y + 34, s, s, null, null, (fx, fy) -> choose(hue, (float) Math.clamp(fx, 0, 1), (float) Math.clamp(1 - fy, 0, 1)));
+
+        int bar = Math.round(sx(x + 156)), bw = Math.round(14 * k);
+        for (int i = 0; i < size; i += step) p.g.fill(bar, syp + i, bar + bw, Math.min(syp + size, syp + i + step), 0xFF000000 | Color.HSBtoRGB(i / (float) size, 1, 1));
+        box(p, x + 153, y + 34 + s * hue - 2, 20, 4, 2, 0xFFFFFFFF);
+        spot("hue", x + 153, y + 34, 20, s, null, null, (fx, fy) -> choose((float) fy, sat, val));
+
+        box(p, x + 184, y + 34, 66, 34, 8, picked());
+        p.text("HEX", sx(x + 184), sy(y + 82), 9, true, Look.MUTED);
+        input(p, "hex", x + 184, y + 92, 66, null, Opt.hex(picked()), "#RRGGBB", 7, c -> c == '#' || c < 128 && Character.digit(c, 16) >= 0, text -> {
+            Integer c = Opt.parse(text);
+            if (c == null || text.replace("#", "").length() != 6) return;
+            pick(c);
+            picking.accept(c);
+        });
+        button(p, "done", x + 184, y + 142, 66, 24, null, t("Done", "Gotowe"), Look.accent(), this::closePicker);
+        for (int i = 0; i < Look.COLORS.length; i++) {
+            int c = Look.COLORS[i];
+            float cx = x + 14 + i * 24;
+            box(p, cx - 1, y + 185, 20, 20, 6, 0x50FFFFFF);
+            box(p, cx, y + 186, 18, 18, 5, c);
+            spot("color:" + i, cx - 1, y + 185, 20, 20, () -> {
+                field = null;
+                pick(c);
+                picking.accept(c);
+            });
+        }
+        p.text(t("Pick, or type a code such as #3DDC97", "Wybierz albo wpisz kod, np. #3DDC97"), sx(x + 14), sy(y + 221), 8.5f, false, Look.MUTED);
+    }
+
+    private void closePicker() {
+        picking = null;
+        field = null;
+        Ways.save();
+    }
+
+    // ------------------------------------------------------------ waypointy
+
+    private void ways(Pen p) {
+        boolean world = minecraft.player != null;
+        header(p, t("Waypoints", "Waypointy"), world ? Ways.LIST.size() + "/" + Ways.MAX + t(" in this world", " w tym świecie") : t("Enter a world to add places", "Wejdź do świata, żeby dodać miejsca"), false);
+        float left = SIDE + 14, room = w - left - 18;
+        button(p, "ways:settings", w - 46, 16, 28, 24, "gear", "", 0, () -> {
+            open = Addon.WAYPOINTS;
+            go(Page.ADDON);
+        });
+        if (world) button(p, "ways:add", w - 176, 16, 124, 24, "plus", t("Add here", "Dodaj tutaj"), Look.accent(), () -> {
+            Ways.Way made = Ways.add(t("Place ", "Miejsce ") + (Ways.LIST.size() + 1));
+            if (made == null) return;
+            way = made;
+            go(Page.WAY);
+        });
+        float y = begin(p, 52);
+        if (Ways.LIST.isEmpty()) {
+            p.text(world ? t("No places yet. Stand somewhere and press “Add here”.", "Nie ma jeszcze żadnych miejsc. Stań gdzieś i kliknij „Dodaj tutaj”.") : "", sx(left + 4), sy(y + 14), 10, false, Look.MUTED);
+            y += 24;
+        }
+        String here = Ways.here();
+        for (Ways.Way a : List.copyOf(Ways.LIST)) {
+            boolean over = over(left, y, room, 42);
+            box(p, left, y, room, 42, 9, over ? 0x1CFFFFFF : 0x0FFFFFFF);
+            box(p, left + 10, y + 10, 22, 22, 11, a.on ? a.color : Pen.alpha(a.color, 0.35));
+            if (!a.name.isEmpty()) p.center(a.name.substring(0, a.name.offsetByCodePoints(0, 1)).toUpperCase(Locale.ROOT), sx(left + 21), sy(y + 21), 11, true, Pen.on(a.color));
+            p.text(p.cut(a.name, 11, true, (room - 180) * k), sx(left + 42), sy(y + 15), 11, true, a.on ? Look.TEXT : Look.MUTED);
+            String info = a.x + "  " + a.y + "  " + a.z + "   " + Ways.dimension(a.dimension) + (a.dimension.equals(here) ? "   " + Math.round(Ways.distance(a)) + " m" : "");
+            p.text(p.cut(info, 9, false, (room - 180) * k), sx(left + 42), sy(y + 30), 9, false, Look.MUTED);
+            Runnable edit = () -> {
+                way = a;
+                go(Page.WAY);
+            };
+            spot("way:" + a.name, left, y, room, 42, edit);
+            toggle(p, left + room - 36, y + 14, a.on);
+            spot("way:on:" + a.name, left + room - 42, y + 6, 38, 30, () -> {
+                a.on = !a.on;
+                Ways.save();
+            });
+            boolean sure = deleting == a;
+            button(p, "way:delete:" + a.name, left + room - (sure ? 122 : 74), y + 9, sure ? 76 : 28, 24, "trash", sure ? t("Sure?", "Na pewno?") : "", sure ? Look.DANGER : 0, () -> delete(a));
+            y += 48;
+        }
+        end(p, 52, y);
+    }
+
+    private void delete(Ways.Way a) {
+        if (deleting != a) {
+            deleting = a;
+            return;
+        }
+        deleting = null;
+        Ways.LIST.remove(a);
+        Ways.save();
+        if (page == Page.WAY) go(Page.WAYS);
+    }
+
+    private void way(Pen p) {
+        Ways.Way a = way;
+        header(p, a.name.isEmpty() ? t("Waypoint", "Waypoint") : a.name, Ways.dimension(a.dimension), true);
+        float left = SIDE + 14, room = w - left - 18, y = begin(p, 52);
+        row(p, left, y, room, t("Name", "Nazwa"), t("Shown next to the marker", "Widoczna przy znaczniku"), 180);
+        input(p, "way:name", left + room - 188, y + 8, 180, null, a.name, t("Name", "Nazwa"), Ways.NAME, c -> c != '§', s -> a.name = Ways.clean(s));
+        y += ROW;
+        row(p, left, y, room, t("Coordinates", "Współrzędne"), "X  Y  Z", 210);
+        number(p, "way:x", left + room - 210, y + 8, a.x, v -> a.x = v);
+        number(p, "way:y", left + room - 139, y + 8, a.y, v -> a.y = v);
+        number(p, "way:z", left + room - 68, y + 8, a.z, v -> a.z = v);
+        y += ROW;
+        row(p, left, y, room, t("Color", "Kolor"), t("Color of the marker", "Kolor znacznika"), 100);
+        colorButton(p, "way:color", left + room - 102, y + 8, a.color, t("Color", "Kolor"), c -> a.color = c);
+        y += ROW;
+        row(p, left, y, room, t("Visible", "Widoczny"), t("Shows the marker in the world", "Pokazuje znacznik w świecie"), 30);
+        toggle(p, left + room - 36, y + 12, a.on);
+        spot("way:on", left, y, room, ROW - 5, () -> a.on = !a.on);
+        y += ROW;
+        boolean sure = deleting == a;
+        button(p, "way:copy", left, y + 6, 150, 24, null, t("Copy coordinates", "Kopiuj współrzędne"), 0, () -> minecraft.keyboardHandler.setClipboard(a.x + " " + a.y + " " + a.z));
+        button(p, "way:delete", left + room - 130, y + 6, 130, 24, "trash", sure ? t("Sure?", "Na pewno?") : t("Delete", "Usuń"), sure ? Look.DANGER : 0, () -> delete(a));
+        end(p, 52, y + 36);
+    }
+
+    private void number(Pen p, String id, float x, float y, int value, IntConsumer set) {
+        input(p, id, x, y, 64, null, "" + value, "0", 9, c -> c >= '0' && c <= '9' || c == '-', s -> {
+            try {
+                set.accept(Ways.coordinate(Integer.parseInt(s)));
+            } catch (NumberFormatException ignored) {
+                // niedokończona liczba: zostaje poprzednia
+            }
+        });
+    }
+
+    // ------------------------------------------------------------ układanie na ekranie
+
+    private List<Place> places() { return Addon.ALL.stream().filter(a -> a.visible).map(a -> new Place(a, a.x, a.y, a.opt("size").v)).toList(); }
+
+    private void remember() {
+        undo.push(places());
+        while (undo.size() > 50) undo.removeLast();
+    }
+
+    private void undo() {
+        if (undo.isEmpty()) return;
+        for (Place a : undo.pop()) {
+            a.addon.x = a.x;
+            a.addon.y = a.y;
+            a.addon.opt("size").set(a.size);
+        }
+        Config.save();
     }
 
     private Addon under(Pen p) {
@@ -274,21 +623,94 @@ public final class ZorzaScreen extends Screen {
         return null;
     }
 
+    /** Przesuwa trzymany dodatek; blisko krawędzi, środka lub innego dodatku sam się wyrównuje. Shift to wyłącza. */
+    private void move(Pen p) {
+        moved.pen(p);
+        float mw = moved.width(p), mh = moved.height(p), near = 6 * p.gui;
+        double x = mx - grabX, y = my - grabY;
+        guideX = guideY = -1;
+        if (Look.SNAP.on() && !InputConstants.isKeyDown(InputConstants.KEY_LSHIFT)) {
+            float edge = 4 * p.gui;
+            List<float[]> xs = new ArrayList<>(List.of(new float[]{edge, edge}, new float[]{p.width - edge - mw, p.width - edge}, new float[]{(p.width - mw) / 2, p.width / 2f}));
+            List<float[]> ys = new ArrayList<>(List.of(new float[]{edge, edge}, new float[]{p.height - edge - mh, p.height - edge}, new float[]{(p.height - mh) / 2, p.height / 2f}));
+            for (Addon a : Addon.ALL) {
+                if (a == moved || !a.visible || !a.on) continue;
+                float ax = a.left(p), ay = a.top(p), aw = a.width(p), ah = a.height(p), gap = 3 * p.gui;
+                if (aw <= 0 || ah <= 0) continue;
+                xs.addAll(List.of(new float[]{ax, ax}, new float[]{ax + aw - mw, ax + aw}, new float[]{ax + (aw - mw) / 2, ax + aw / 2}, new float[]{ax + aw + gap, ax + aw + gap}, new float[]{ax - gap - mw, ax - gap}));
+                ys.addAll(List.of(new float[]{ay, ay}, new float[]{ay + ah - mh, ay + ah}, new float[]{ay + (ah - mh) / 2, ay + ah / 2}, new float[]{ay + ah + gap, ay + ah + gap}, new float[]{ay - gap - mh, ay - gap}));
+            }
+            float[] bx = closest(xs, x, near), by = closest(ys, y, near);
+            if (bx != null) {
+                x = bx[0];
+                guideX = bx[1];
+            }
+            if (by != null) {
+                y = by[0];
+                guideY = by[1];
+            }
+        }
+        moved.moveTo(p, x, y);
+    }
+
+    private static float[] closest(List<float[]> list, double at, float near) {
+        float[] best = null;
+        for (float[] a : list) if (Math.abs(a[0] - at) < near && (best == null || Math.abs(a[0] - at) < Math.abs(best[0] - at))) best = a;
+        return best;
+    }
+
     private void placing(Pen p) {
-        if (moved != null) moved.moveTo(p, mx - grabX, my - grabY);
+        if (moved != null) move(p);
         Addon over = moved != null ? moved : under(p);
-        for (Addon a : Addon.ALL)
-            if (a.visible && a.on) p.frame(a.left(p), a.top(p), a.width(p), a.height(p), a == over ? Look.accent() : 0x60FFFFFF);
-        k = scaleFor(p.width, p.height);
+        for (Addon a : Addon.ALL) {
+            if (!a.visible || !a.on) continue;
+            float aw = a.width(a.pen(p)), ah = a.height(p);
+            if (aw > 0) p.frame(a.left(p), a.top(p), aw, ah, a == chosen || a == over ? Look.accent() : 0x60FFFFFF);
+        }
         p.u = k;
         p.smooth = true;
-        ox = Math.round((p.width - 330 * k) / 2);
-        oy = Math.round(p.height / 2f - 48 * k);
-        if (moved != null) return; // napis nie zasłania podczas przeciągania
-        box(p, 0, 0, 330, 96, 14, 0xE60B0F1D);
-        p.center(t("Drag the add-ons with the mouse", "Przeciągaj dodatki myszką"), sx(165), sy(20), 12, true, Look.TEXT);
-        p.center(t("Wheel: size   Right click: default place", "Kółko: rozmiar   Prawy przycisk: domyślne miejsce"), sx(165), sy(40), 10, false, Look.MUTED);
-        button(p, 105, 58, 120, 26, t("Done", "Gotowe"), true, () -> page = Page.ADDONS);
+        float line = Math.max(1, p.gui / 2);
+        if (moved != null) {
+            if (guideX >= 0) p.rect(guideX - line / 2, 0, line, p.height, Look.accent());
+            if (guideY >= 0) p.rect(0, guideY - line / 2, p.width, line, Look.accent());
+            return; // panel nie zasłania podczas przeciągania
+        }
+        float pw = 372, ph = 128;
+        ox = Math.round((p.width - pw * k) / 2);
+        oy = Math.round(p.height / 2f - ph * k / 2);
+        box(p, 0, 0, pw, ph, 14, 0xF00B0F1D);
+        if (chosen == null) {
+            p.center(t("Drag the add-ons with the mouse", "Przeciągaj dodatki myszką"), sx(pw / 2), sy(20), 12, true, Look.TEXT);
+            p.center(t("Click an add-on to see its options", "Kliknij dodatek, żeby zobaczyć jego opcje"), sx(pw / 2), sy(40), 9.5f, false, Look.MUTED);
+        } else {
+            p.text(chosen.name(), sx(16), sy(20), 12, true, Look.TEXT);
+            p.text(t("Size: ", "Rozmiar: ") + chosen.opt("size").show(), sx(16), sy(40), 9.5f, false, Look.MUTED);
+            Addon a = chosen;
+            button(p, "place:hide", pw - 84, 14, 72, 24, null, t("Hide", "Ukryj"), 0, () -> {
+                a.on = false;
+                chosen = null;
+            });
+            button(p, "place:settings", pw - 166, 14, 78, 24, null, t("Settings", "Ustawienia"), 0, () -> {
+                page = Page.HUD;
+                open = a;
+                go(Page.ADDON);
+            });
+            button(p, "place:minus", pw - 222, 14, 24, 24, null, "-", 0, () -> resize(a, -5));
+            button(p, "place:plus", pw - 194, 14, 24, 24, null, "+", 0, () -> resize(a, 5));
+        }
+        p.center(t("Wheel: size   Arrows: by 1 pixel   Shift: no snapping   Ctrl+Z: undo", "Kółko: rozmiar   Strzałki: o 1 piksel   Shift: bez przyciągania   Ctrl+Z: cofnij"), sx(pw / 2), sy(64), 8.5f, false, Look.MUTED);
+        button(p, "place:undo", 12, 90, 70, 26, null, t("Undo", "Cofnij"), 0, this::undo);
+        button(p, "place:reset", 88, 90, 104, 26, null, t("Default layout", "Układ domyślny"), 0, () -> {
+            remember();
+            Addon.ALL.stream().filter(a -> a.visible).forEach(Addon::resetPlace);
+        });
+        button(p, "place:snap", 198, 90, 76, 26, null, Look.SNAP.on() ? t("Snap: on", "Magnes: tak") : t("Snap: off", "Magnes: nie"), 0, () -> Look.SNAP.set(Look.SNAP.on() ? 0 : 1));
+        button(p, "place:done", 280, 90, 80, 26, null, t("Done", "Gotowe"), Look.accent(), () -> go(Page.HUD));
+    }
+
+    private void resize(Addon a, int by) {
+        remember();
+        a.opt("size").set(a.opt("size").v + by);
     }
 
     // ------------------------------------------------------------ myszka i klawisze
@@ -299,33 +721,46 @@ public final class ZorzaScreen extends Screen {
     }
 
     /** Pióro tylko do mierzenia, poza rysowaniem klatki. */
-    private <T> T measure(java.util.function.Function<Pen, T> f) {
+    private <T> T measure(Function<Pen, T> f) {
         Addon.sample = true;
-        try (Pen p = new Pen(new GuiGraphicsExtractor(minecraft, new net.minecraft.client.renderer.state.gui.GuiRenderState(), 0, 0))) {
+        try (Pen p = new Pen(new GuiGraphicsExtractor(minecraft, new GuiRenderState(), 0, 0))) {
             return f.apply(p);
         } finally {
             Addon.sample = false;
         }
     }
 
+    /** Środek miejsca o podanej nazwie, w jednostkach gry. Używane przez test moda. */
+    public double[] where(String id) {
+        for (Spot s : spots.reversed()) if (s.id.equals(id)) return new double[]{(s.x + s.w / 2) / scale(), (s.y + s.h / 2) / scale(), s.w / scale(), s.h / scale()};
+        return null;
+    }
+
     @Override
     public boolean mouseClicked(MouseButtonEvent e, boolean twice) {
         aim(e.x(), e.y());
-        if (e.isLeftMouse())
-            for (Spot s : spots.reversed())
-                if (s.has(mx, my)) {
-                    if (s.click != null) {
-                        s.click.run();
-                        Config.save();
-                    } else {
-                        dragging = s;
-                        s.drag.accept((mx - s.x) / s.w);
-                    }
-                    return true;
-                }
+        if (listening) {
+            if (e.isLeftMouse() || e.isRightMouse()) listening = false; // kliknięcie obok rezygnuje
+            else heard(InputConstants.Type.MOUSE.getOrCreate(e.button()));
+            return true;
+        }
+        for (Spot s : spots.reversed()) {
+            if (!s.has(mx, my) || !e.isLeftMouse() && !(e.isRightMouse() && s.right != null)) continue;
+            if (!s.id.equals(field == null ? "" : field.id)) field = null;
+            if (e.isRightMouse()) s.right.run();
+            else if (s.drag != null) {
+                dragging = s;
+                s.drag.to((mx - s.x) / s.w, (my - s.y) / s.h);
+            } else s.click.run();
+            Config.save();
+            return true;
+        }
+        field = null;
         if (page != Page.PLACING) return true;
         Addon a = measure(this::under);
+        chosen = a;
         if (a == null) return true;
+        remember();
         if (e.isRightMouse()) a.resetPlace();
         else if (e.isLeftMouse()) measure(p -> {
             grabX = mx - a.left(p);
@@ -338,9 +773,9 @@ public final class ZorzaScreen extends Screen {
     @Override
     public boolean mouseDragged(MouseButtonEvent e, double dx, double dy) {
         aim(e.x(), e.y());
-        if (dragging != null) dragging.drag.accept((mx - dragging.x) / dragging.w);
+        if (dragging != null) dragging.drag.to((mx - dragging.x) / dragging.w, (my - dragging.y) / dragging.h);
         if (moved != null) measure(p -> {
-            moved.moveTo(p, mx - grabX, my - grabY);
+            move(p);
             return null;
         });
         return true;
@@ -348,6 +783,7 @@ public final class ZorzaScreen extends Screen {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent e) {
+        if (moved != null && !undo.isEmpty() && undo.peek().equals(places())) undo.pop(); // samo kliknięcie, bez ruchu
         if (dragging != null || moved != null) Config.save();
         dragging = null;
         moved = null;
@@ -355,21 +791,53 @@ public final class ZorzaScreen extends Screen {
     }
 
     @Override
-    public boolean mouseScrolled(double x, double y, double h, double v) {
+    public boolean mouseScrolled(double x, double y, double sideways, double v) {
         aim(x, y);
-        if (page == Page.ADDONS && v != 0) row = Math.clamp(row + (v > 0 ? -1 : 1), 0, lastRow());
-        Addon a = page == Page.PLACING ? measure(this::under) : null;
-        if (a != null && v != 0) a.size = Math.clamp(a.size + (v > 0 ? 5 : -5), 50, 200);
+        if (picking != null || v == 0) return true;
+        if (page != Page.PLACING) {
+            scroll = Math.clamp(scroll - (float) v * 38, 0, scrollMax);
+            return true;
+        }
+        Addon a = measure(this::under);
+        if (a != null) resize(chosen = a, v > 0 ? 5 : -5);
         return true;
+    }
+
+    private void heard(InputConstants.Key key) {
+        listening = false;
+        // menu bez klawisza byłoby już nie do otwarcia
+        if (key == InputConstants.UNKNOWN && listenKey == Zorza.menuKey) return;
+        Binds.set(listenAddon, listenKey, key);
     }
 
     @Override
     public boolean keyPressed(KeyEvent e) {
-        if (e.isEscape() && page != Page.ADDONS && page != Page.LOOK) {
-            page = Page.ADDONS;
-            moved = null;
-            dragging = null;
+        if (listening) {
+            if (!e.repeat()) heard(e.isEscape() ? InputConstants.UNKNOWN : InputConstants.getKey(e));
             return true;
+        }
+        if (field != null) {
+            write(e);
+            return true;
+        }
+        if (e.isEscape()) {
+            if (picking != null) closePicker();
+            else if (page == Page.ADDON || page == Page.WAY) go(from);
+            else if (page == Page.PLACING) go(Page.HUD);
+            else onClose();
+            return true;
+        }
+        if (page == Page.PLACING) {
+            if (e.key() == InputConstants.KEY_Z && e.hasControlDown()) undo();
+            int step = e.hasShiftDown() ? 10 : 1, x = e.isLeft() ? -step : e.isRight() ? step : 0, y = e.isUp() ? -step : e.isDown() ? step : 0;
+            if (chosen != null && (x != 0 || y != 0)) {
+                if (!e.repeat()) remember();
+                measure(p -> {
+                    chosen.moveTo(p, chosen.left(p) + x, chosen.top(p) + y);
+                    return null;
+                });
+                return true;
+            }
         }
         if (!e.repeat() && Zorza.menuKey.matches(e)) {
             onClose();
@@ -378,8 +846,42 @@ public final class ZorzaScreen extends Screen {
         return super.keyPressed(e);
     }
 
+    private void write(KeyEvent e) {
+        if (e.isEscape() || e.isConfirmation()) {
+            field = null;
+            Ways.save();
+        } else if (e.isPaste()) type(minecraft.keyboardHandler.getClipboard());
+        else if (e.isSelectAll()) field.all = true;
+        else if (e.isCopy()) minecraft.keyboardHandler.setClipboard(field.text);
+        else if ((e.key() == InputConstants.KEY_BACKSPACE || e.key() == InputConstants.KEY_DELETE) && !field.text.isEmpty()) {
+            field.text = field.all ? "" : field.text.substring(0, field.text.offsetByCodePoints(field.text.length(), -1));
+            field.all = false;
+            field.change.accept(field.text);
+        }
+    }
+
+    private void type(String s) {
+        StringBuilder out = new StringBuilder(field.all ? "" : field.text);
+        s.codePoints().filter(c -> c >= ' ' && c != 127 && field.allowed.test(c)).forEach(c -> {
+            if (out.length() + Character.charCount(c) <= field.max) out.appendCodePoint(c);
+        });
+        field.all = false;
+        field.text = out.toString();
+        field.change.accept(field.text);
+    }
+
     @Override
-    public void removed() { Config.save(); }
+    public boolean charTyped(CharacterEvent e) {
+        if (field == null || listening) return false;
+        type(e.codepointAsString());
+        return true;
+    }
+
+    @Override
+    public void removed() {
+        Config.save();
+        Ways.save();
+    }
 
     @Override
     public boolean isPauseScreen() { return false; }

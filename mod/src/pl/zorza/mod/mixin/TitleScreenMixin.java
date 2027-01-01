@@ -19,12 +19,12 @@ abstract class TitleScreenMixin extends Screen {
 
     @Inject(method = "init", at = @At("TAIL"))
     private void zorza$button(CallbackInfo ci) {
-        if (Look.title) addRenderableWidget(Button.builder(Component.literal("Zorza"), b -> minecraft.gui.setScreen(new ZorzaScreen())).bounds(4, 4, 20, 20).build());
+        if (Look.TITLE.on()) addRenderableWidget(Button.builder(Component.literal("Zorza"), b -> minecraft.gui.setScreen(new ZorzaScreen())).bounds(4, 4, 20, 20).build());
     }
 
     @Inject(method = "extractRenderState", at = @At("HEAD"), cancellable = true)
     private void zorza$draw(GuiGraphicsExtractor g, CallbackInfo ci) {
-        if (!Look.title) return;
+        if (!Look.TITLE.on()) return;
         Title.draw(g, children());
         ci.cancel();
     }

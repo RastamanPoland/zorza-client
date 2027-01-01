@@ -910,7 +910,11 @@ fn build_command(
     cmd.push(v["mainClass"].as_str().unwrap_or_default().to_string());
     match v["minecraftArguments"].as_str() {
         Some(line) if !v["arguments"]["game"].is_array() => cmd.extend(line.split_whitespace().map(|a| substitute(a, &values))),
-        _ => cmd.extend(expand(&v["arguments"]["game"])),
+        _ => {
+            cmd.extend(expand(&v["arguments"]["game"]));
+            // domyslne 854x480 jest za male, zeby menu i napisy byly wyrazne
+            cmd.extend(["--width", "1280", "--height", "720"].map(String::from));
+        }
     }
     cmd
 }

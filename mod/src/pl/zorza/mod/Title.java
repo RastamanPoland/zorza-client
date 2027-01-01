@@ -66,14 +66,14 @@ public final class Title {
             ribbon(g, w, h, time, 0.30, 0.34, 0, Pen.alpha(0xFF8B5CF6, 0.34));
             ribbon(g, w, h, time, 0.38, 0.30, 2.1, Pen.alpha(0xFF2DC7D3, 0.36));
             ribbon(g, w, h, time, 0.46, 0.34, 4.4, Pen.alpha(accent, 0.46));
-            int lh = Math.round(w * 360f / 1600);
-            g.blit(GuiPipeline.TEXTURED, LAND, 0, h - lh, 0f, 0f, w, lh, 1600, 360, 1600, 360, 0xFFFFFFFF);
+            int lh = Math.round(w * 864f / 3840);
+            g.blit(GuiPipeline.TEXTURED, LAND, 0, h - lh, 0f, 0f, w, lh, 3840, 864, 3840, 864, 0xFFFFFFFF);
         }
     }
 
     /** Wstęga zorzy: ostra dolna krawędź i światło gasnące ku górze. */
     private static void ribbon(GuiGraphicsExtractor g, int w, int h, double time, double at, double tall, double shift, int color) {
-        int step = Math.max(3, w / 320);
+        int step = Math.max(1, w / 640);
         for (int x = 0; x < w; x += step) {
             double f = x / (double) w;
             double y = at + 0.055 * Math.sin(f * 5.2 + time * 0.11 + shift) + 0.025 * Math.sin(f * 13 - time * 0.17 + shift * 2);
@@ -96,9 +96,10 @@ public final class Title {
         try (Pen p = new Pen(g)) {
             float u = Math.min(p.width / 760f, p.height / 430f);
             p.u = u;
+            g.nextStratum();
             // ciemniejszy lewy brzeg, żeby napisy były czytelne na tle zorzy
             int shade = Math.round(408 * u);
-            for (int i = 0; i < 48; i++) g.fill(shade * i / 48, 0, shade * (i + 1) / 48, p.height, Pen.alpha(0xFF050814, 0.6 * (1 - i / 48.0)));
+            for (int i = 0; i < 128; i++) g.fill(shade * i / 128, 0, shade * (i + 1) / 128, p.height, Pen.alpha(0xFF050814, 0.6 * (1 - i / 128.0)));
 
             float x = 48 * u, wide = 236 * u, tall = 34 * u, gap = 8 * u;
             int rows = main.size() + (half.isEmpty() ? 0 : 1);
@@ -166,12 +167,13 @@ public final class Title {
             else p.center(w.getMessage().getString().substring(0, Math.min(1, w.getMessage().getString().length())), x + width / 2, mid, 11, true, color);
             return;
         }
-        float tx = x + 14 * u;
+        boolean half = kind(w) == Kind.HALF;
+        float tx = x + (half ? 11 : 14) * u;
         if (icon != null) {
             p.icon(icon, tx, mid - 8 * u, 16 * u, color);
-            tx += 25 * u;
+            tx += (half ? 21 : 25) * u;
         }
-        p.text(p.cut(w.getMessage().getString(), 12, x + width - 10 * u - tx), tx, mid, 12, true, color);
+        p.text(p.cut(w.getMessage().getString().replaceAll("(\\.\\.\\.|…)$", ""), 12, true, x + width - 6 * u - tx), tx, mid, 12, true, color);
     }
 
     private static String icon(String key, String text) {
