@@ -112,6 +112,13 @@ for r in range(1, 49):
     im = Image.new("L", (r * 32, r * 32), 0); ImageDraw.Draw(im).ellipse((0, 0, r * 32 - 1, r * 32 - 1), 255)
     cell = Image.new("RGBA", (r * 2, r * 2), (255, 255, 255, 0)); cell.putalpha(im.resize((r * 2, r * 2), Image.BOX)); disc.paste(cell, ((r - 1) % 8 * 96, (r - 1) // 8 * 96))
 disc.convert("LA").save(os.path.join(root, "textures", "disc.png"), optimize=True)
+# Kompas: pełne koło i strzałka w górę; „blur” wygładza je przy zmianie wielkości i obracaniu.
+im = Image.new("L", (256 * 8, 128 * 8), 0); d = ImageDraw.Draw(im)
+d.ellipse((16, 16, 128 * 8 - 17, 128 * 8 - 17), 255)
+d.polygon([(a + 128) * 8 if i % 2 == 0 else a * 8 for i, a in enumerate((64, 8, 108, 116, 64, 92, 20, 116))], 255)
+cell = Image.new("RGBA", (256, 128), (255, 255, 255, 0)); cell.putalpha(im.resize((256, 128), Image.BOX))
+cell.convert("LA").save(os.path.join(root, "textures", "compass.png"), optimize=True)
+open(os.path.join(root, "textures", "compass.png.mcmeta"), "w", newline="\n").write('{"texture": {"blur": true, "clamp": true}}\n')
 java = os.path.join(os.path.dirname(os.path.abspath(__file__)), "src", "pl", "zorza", "mod", "Icons.java")
 open(java, "w", encoding="utf-8", newline="\n").write("package pl.zorza.mod;\n\nimport java.util.List;\n\n/** Tworzone przez mod/assets.py. Kolejność ikon w arkuszach. */\nfinal class Icons {\n    static final int[] SIZES = {" + ", ".join(map(str, ICON_SIZES)) + "};\n    static final List<String> NAMES = List.of(" + ", ".join(f'"{n}"' for n, _ in ICONS) + ");\n}\n")
 

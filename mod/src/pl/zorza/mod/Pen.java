@@ -24,6 +24,7 @@ final class Pen implements AutoCloseable {
     private static final FormattedCharSequence[][][] GLYPHS = new FormattedCharSequence[2][SIZES.length][];
     private static final float[][][] WIDTHS = new float[2][SIZES.length][];
     private static final Identifier DISC = Identifier.fromNamespaceAndPath("zorza", "textures/disc.png");
+    private static final Identifier COMPASS = Identifier.fromNamespaceAndPath("zorza", "textures/compass.png");
     private static final Identifier[] ICONS = new Identifier[Icons.SIZES.length];
     static {
         for (int b = 0; b < 2; b++)
@@ -101,6 +102,23 @@ final class Pen implements AutoCloseable {
             int a = x + (x2 - x) * i / steps, b = x + (x2 - x) * (i + 1) / steps;
             g.fill(a, y, b, y2, mix(left, right, Math.clamp(((a + b) / 2.0 - from) / Math.max(1, to - from), 0, 1)));
         }
+    }
+
+    /** Gładkie koło dowolnej wielkości (obrazek ma 2 punkty zapasu na brzegu). */
+    void disc(float x, float y, float r, int color) {
+        int s = Math.round(r * 2 * 128 / 124);
+        g.blit(GuiPipeline.TEXTURED, COMPASS, Math.round(x - s / 2f), Math.round(y - s / 2f), 0, 0, s, s, 128, 128, 256, 128, color);
+    }
+
+    /** Strzałka obrócona o podany kąt; 0 wskazuje w górę. */
+    void arrow(float x, float y, float size, double degrees, int color) {
+        int s = Math.max(4, Math.round(size));
+        g.pose().pushMatrix();
+        g.pose().translate(x, y);
+        g.pose().rotate((float) Math.toRadians(degrees));
+        g.pose().translate(-s / 2f, -s / 2f);
+        g.blit(GuiPipeline.TEXTURED, COMPASS, 0, 0, 128, 0, s, s, 128, 128, 256, 128, color);
+        g.pose().popMatrix();
     }
 
     void frame(float x, float y, float w, float h, int color) {

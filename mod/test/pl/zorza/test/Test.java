@@ -166,6 +166,9 @@ public final class Test implements ClientModInitializer {
         then(2, () -> { shot("11-waypointy"); mc.gui.screen().onClose(); });
         then(4, () -> { mc.player.setYRot(-90); mc.player.setXRot(0); Addon.WAYPOINTS.opt("label").v = 1; });
         then(2, () -> shot("12-znacznik"));
+        then(2, () -> { mc.player.setYRot(-142); Addon.COMPASS.opt("style").v = 1; });
+        then(2, () -> { shot("25-tarcza"); Addon.COMPASS.opt("style").v = 2; });
+        then(2, () -> { shot("26-plakietka"); mc.player.setYRot(-90); Addon.COMPASS.opt("style").v = 0; });
         then(3, () -> { boolean was = Addon.SERVER.on; Binds.press(InputConstants.Type.KEYBOARD.getOrCreate(InputConstants.KEY_V)); check("skrot przelacza w grze", Addon.SERVER.on != was); });
         then(3, () -> { shot("13-napis"); mc.gui.setScreen(new ZorzaScreen()); });
         then(2, () -> { for (Addon a : Addon.ALL) a.on = a == Addon.FPS || a == Addon.COORDS || a == Addon.KEYS || !a.visible && (a == Addon.ZOOM || a == Addon.WAYPOINTS || a == Addon.HITBOX || a == Addon.TIME || a == Addon.CROSSHAIR || a == Addon.OUTLINE || a == Addon.RAIN || a == Addon.PUMPKIN || a == Addon.CHATTIME || a == Addon.OWNNAME || a == Addon.TOASTS || a == Addon.BOSS || a == Addon.TABPING); Addon.TIME.opt("hour").v = 18; click("place"); });

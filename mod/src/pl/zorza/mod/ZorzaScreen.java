@@ -321,7 +321,7 @@ public final class ZorzaScreen extends Screen {
             : t("Some servers ban for freelook. On Hypixel it turns itself off.", "Część serwerów karze za tę funkcję. Na Hypixelu wyłącza się sama."));
         if (a == Addon.HITBOX || a == Addon.BRIGHT) y = warning(p, left, y, room, t("Check the rules of your server before you use this.", "Zanim użyjesz tego na serwerze, sprawdź jego zasady."));
         y = bind(p, left, y, room, a, a.mapping());
-        for (Opt o : a.opts) y = option(p, left, y, room, o);
+        for (Opt o : a.opts) if (a.uses(o)) y = option(p, left, y, room, o);
         button(p, "reset", left, y + 6, 150, 24, null, t("Restore defaults", "Przywróć domyślne"), 0, () -> {
             a.resetLook();
             a.resetPlace();

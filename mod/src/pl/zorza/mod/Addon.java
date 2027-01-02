@@ -226,6 +226,8 @@ public abstract class Addon {
 
     final void resetLook() { opts.forEach(Opt::reset); }
 
+    /** Czy opcja ma znaczenie przy obecnych ustawieniach; pozostałych menu nie pokazuje. */
+    boolean uses(Opt o) { return true; }
     final int text() { return opt("color").v; }
     final int soft() { return Pen.alpha(text(), 0.62); }
     final int back() { return Pen.alpha(opt("back").v, 1 - opt("clear").v / 100.0); }
@@ -340,39 +342,109 @@ public abstract class Addon {
         }
     }
 
-    /** Pasek ze stronami świata, który przesuwa się razem z obrotem gracza. */
+    /** Kompas w trzech wyglądach: pasek przesuwający się z obrotem gracza, obracana tarcza i mała plakietka. */
     private static final class Compass extends Addon {
         Compass() {
             super("compass", true, false, 0.5, 0.012,
+                Opt.choice("style", "Style", "Wygląd", "What the compass looks like", "Jak wygląda kompas", 0, "Strip", "Pasek", "Dial", "Tarcza", "Badge", "Plakietka"),
                 Opt.toggle("angle", "Exact angle", "Dokładny kąt", "Shows the direction in degrees; north is 0°", "Pokazuje kierunek w stopniach; północ to 0°", true),
-                Opt.choice("marks", "Marks on the strip", "Podziałka", "What is shown between the main directions", "Co widać między głównymi stronami świata", 1,
-                    "Degrees and lines", "Stopnie i kreski", "Degrees", "Stopnie", "Directions", "Kierunki pośrednie", "Lines", "Kreski"),
-                Opt.slider("length", "Length", "Długość", "Length of the strip", "Długość paska", 80, 300, 10, 160, ""));
+                Opt.choice("scale", "Between directions", "Podziałka", "What is shown between the main directions", "Co widać między głównymi stronami świata", 0,
+                    "Lines", "Kreski", "Directions", "Kierunki pośrednie", "Degrees", "Stopnie"),
+                Opt.slider("length", "Length", "Długość", "Length of the strip", "Długość paska", 80, 300, 10, 180, ""),
+                Opt.toggle("plate", "Background", "Tło", "Dark background under the strip", "Ciemne tło pod paskiem", false));
         }
         String name() { return t("Compass", "Kompas"); }
         String about() { return t("Directions of the world and the angle in degrees", "Strony świata i kąt w stopniach"); }
-        float width(Pen p) { return opt("length").v * p.u; }
-        float height(Pen p) { return (opt("angle").on() ? 32 : 20) * p.u; }
+        boolean uses(Opt o) { return opt("style").v == 0 || !(o.id.equals("scale") || o.id.equals("length") || o.id.equals("plate")); }
+
+        private static String[] names() { return new String[]{t("N", "Pn"), t("NE", "Pn-W"), t("E", "Wsch"), t("SE", "Pd-W"), t("S", "Pd"), t("SW", "Pd-Z"), t("W", "Zach"), t("NW", "Pn-Z")}; }
+        private static double heading() { return mc().player == null ? 0 : ((mc().player.getYRot() + 180) % 360 + 360) % 360; }
+        private static String degrees(double heading) { return Math.round(heading) % 360 + "°"; }
+        private static float widest(Pen p) {
+            float w = 0;
+            for (String s : names()) w = Math.max(w, p.width(s, 9, true));
+            return w;
+        }
+
+        float width(Pen p) {
+            return switch (opt("style").v) {
+                case 0 -> opt("length").v * p.u;
+                case 1 -> 64 * p.u;
+                default -> 26 * p.u + widest(p) + (opt("angle").on() ? 4 * p.u + p.width("360°", 9, false) : 0); // stała szerokość, żeby plakietka nie skakała
+            };
+        }
+        float height(Pen p) {
+            return switch (opt("style").v) {
+                case 0 -> (opt("angle").on() ? 31 : 20) * p.u;
+                case 1 -> 64 * p.u;
+                default -> 16 * p.u;
+            };
+        }
         void paint(Pen p, float x, float y) {
-            float w = width(p), mid = x + w / 2;
-            p.round(x, y, w, height(p), corner(p), back());
-            double yaw = mc().player == null ? 180 : mc().player.getYRot();
-            String[] names = {t("S", "Pd"), t("SW", "Pd-Z"), t("W", "Zach"), t("NW", "Pn-Z"), t("N", "Pn"), t("NE", "Pn-W"), t("E", "Wsch"), t("SE", "Pd-W")};
-            int marks = opt("marks").v;
+            double heading = heading();
+            switch (opt("style").v) {
+                case 0 -> strip(p, x, y, heading);
+                case 1 -> dial(p, x + 32 * p.u, y + 32 * p.u, heading);
+                default -> badge(p, x, y, heading);
+            }
+        }
+
+        /** Napis z cieniem, czytelny także bez tła. */
+        private void shadowed(Pen p, String s, float x, float y, float size, boolean bold, int color) {
+            float d = Math.max(1, p.u * 0.6f);
+            if (!opt("plate").on()) p.center(s, x + d, y + d, size, bold, Pen.alpha(0xB0000000, (color >>> 24) / 255.0));
+            p.center(s, x, y, size, bold, color);
+        }
+
+        private void strip(Pen p, float x, float y, double heading) {
+            float w = width(p), mid = x + w / 2, row = y + 13 * p.u;
+            boolean plate = opt("plate").on();
+            if (plate) p.round(x, y, w, height(p), corner(p), back());
+            String[] names = names();
+            int scale = opt("scale").v;
             double range = opt("length").v / 2.0; // jeden stopień to zawsze tyle samo miejsca
             for (int a = 0; a < 360; a += 15) {
-                double off = ((a - yaw) % 360 + 540) % 360 - 180;
-                if (Math.abs(off) > range - 5) continue;
-                float at = mid + (float) (off / range * w / 2);
-                double light = Math.min(1, (range - 1 - Math.abs(off)) / 25);
-                int soft = Pen.alpha(text(), 0.62 * light);
-                if (a % 90 == 0) p.center(names[a / 45], at, y + 11 * p.u, 9, true, Pen.alpha(a == 180 ? Look.accent() : text(), light));
-                else if (marks == 2 && a % 45 == 0) p.center(names[a / 45], at, y + 11 * p.u, 7, false, soft);
-                else if (marks < 2 && a % 45 == 0) p.center("" + (a + 180) % 360, at, y + 11 * p.u, 7, false, soft);
-                else if (marks != 1) p.rect(at - p.u / 2, y + (a % 45 == 0 ? 8 : 9.5f) * p.u, p.u, (a % 45 == 0 ? 6 : 3) * p.u, soft);
+                double off = (a - heading + 540) % 360 - 180;
+                if (Math.abs(off) > range - 4) continue;
+                float at = mid + (float) off * p.u;
+                double light = Math.pow(Math.min(1, (range - Math.abs(off)) / (range * 0.55)), 1.4);
+                int main = Pen.alpha(a == 0 ? Look.accent() : text(), light), soft = Pen.alpha(text(), 0.75 * light);
+                if (a % 90 == 0) shadowed(p, names[a / 45], at, row, 10, true, main);
+                else if (a % 45 == 0 && scale > 0) shadowed(p, scale == 1 ? names[a / 45] : "" + a, at, row, 7, false, soft);
+                else {
+                    float h = (a % 45 == 0 ? 8 : 4) * p.u, t = Math.max(1, Math.round(p.u * 0.9f)), d = Math.max(1, p.u * 0.6f);
+                    if (!plate) p.rect(at - t / 2f + d, row - h / 2 + d, t, h, Pen.alpha(0x90000000, light));
+                    p.rect(at - t / 2f, row - h / 2, t, h, soft);
+                }
             }
-            p.rect(mid - p.u / 2, y + p.u, p.u, 3 * p.u, Look.accent());
-            if (opt("angle").on()) p.center(Math.floorMod(Math.round(yaw + 180), 360) + "°", mid, y + 24.5f * p.u, 9, true, text());
+            p.arrow(mid, y + 3.5f * p.u, 6 * p.u, 180, Look.accent());
+            if (opt("angle").on()) shadowed(p, degrees(heading), mid, y + 25 * p.u, 9, true, text());
+        }
+
+        private void dial(Pen p, float x, float y, double heading) {
+            p.disc(x, y, 32 * p.u, Pen.alpha(text(), 0.22));
+            p.disc(x, y, 31 * p.u, back() | 0x01000000);
+            String[] names = names();
+            for (int a = 0; a < 360; a += 15) {
+                double r = Math.toRadians(a - heading), sin = Math.sin(r), cos = Math.cos(r);
+                if (a % 90 == 0) p.center(names[a / 45], x + (float) sin * 21 * p.u, y - (float) cos * 22 * p.u, 8, true, a == 0 ? Look.accent() : text());
+                else {
+                    float dot = (a % 45 == 0 ? 1.3f : 0.7f) * p.u;
+                    p.disc(x + (float) sin * 26 * p.u, y - (float) cos * 26 * p.u, dot, soft());
+                }
+            }
+            p.arrow(x, y - 30 * p.u, 7 * p.u, 180, Look.accent());
+            p.center(opt("angle").on() ? degrees(heading) : names[(int) Math.round(heading / 45) % 8], x, y, 11, true, text());
+        }
+
+        private void badge(Pen p, float x, float y, double heading) {
+            p.round(x, y, width(p), height(p), corner(p), back());
+            p.arrow(x + 10.5f * p.u, y + 8 * p.u, 10 * p.u, -heading, Look.accent()); // zawsze wskazuje północ
+            p.text(names()[(int) Math.round(heading / 45) % 8], x + 19 * p.u, y + 8 * p.u, 9, true, text());
+            if (opt("angle").on()) {
+                String s = degrees(heading);
+                p.text(s, x + width(p) - 6 * p.u - p.width(s, 9, false), y + 8 * p.u, 9, false, soft());
+            }
         }
     }
 
