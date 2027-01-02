@@ -26,7 +26,8 @@ public final class LightGrid {
 
     /** Czy na tym miejscu może stanąć potwór: -1 = zły blok albo biom, dalej jak w Cell. Blok ocenia ta sama funkcja, której używa gra. */
     static int danger(Level level, BlockPos at) {
-        if (!SpawnPlacementTypes.ON_GROUND.isSpawnPositionOk(level, at, EntityTypes.ZOMBIE)) return -1;
+        if (!SpawnPlacementTypes.ON_GROUND.isSpawnPositionOk(level, at, EntityTypes.ZOMBIE)
+            || !level.noCollision(EntityTypes.ZOMBIE.getSpawnAABB(at.getX() + 0.5, at.getY(), at.getZ() + 0.5))) return -1; // półpłyta albo dywan: potwór się nie mieści
         var biome = level.getBiome(at);
         if (biome.is(Biomes.MUSHROOM_FIELDS) || biome.is(Biomes.DEEP_DARK)) return -1;
         int limit = Math.min(7, level.dimensionType().monsterSpawnBlockLightLimit()); // w Netherze granicę wyznacza druga zasada gry, zawsze 7

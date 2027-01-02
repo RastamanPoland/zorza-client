@@ -1,5 +1,6 @@
 package pl.zorza.mod;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -52,7 +53,8 @@ final class Target extends Addon {
 
     private Info info;
     private long read;
-    private Object level;
+    /** Słaba, żeby po wyjściu ze świata nie trzymać go w pamięci. */
+    private WeakReference<Object> level = new WeakReference<>(null);
     /** Jedzenie danego gatunku; liczone raz, bo wymaga przejrzenia wszystkich przedmiotów. */
     private final Map<EntityType<?>, List<ItemStack>> foods = new HashMap<>();
 
@@ -72,8 +74,8 @@ final class Target extends Addon {
 
     Info info() {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.level != level) {
-            level = mc.level;
+        if (mc.level != level.get()) {
+            level = new WeakReference<>(mc.level);
             foods.clear();
             read = 0;
         }

@@ -265,7 +265,7 @@ public abstract class Addon {
                 p.round(x, y, w, h, r, back());
                 p.ring(x, y, w, h, r, Math.max(line, Math.round(1.3f * p.u)), at -> Pen.rainbow(at / (160 * p.u), 0.75f));
             }
-            case 6 -> p.sweep(x, y, w, h, r, at -> Pen.alpha(Pen.mix(Pen.rainbow(at / (160 * p.u), 0.8f), 0xFF0A0D18, 0.45), full + 0.2));
+            case 6 -> p.sweep(x, y, w, h, r, at -> Pen.alpha(Pen.mix(Pen.rainbow(at / (160 * p.u), 0.8f), 0xFF0A0D18, 0.62), full + 0.2));
             case 7 -> {
                 p.round(x, y, w, h, r, back());
                 p.round(x + Math.max(r, 2 * line), y + h - 2 * line, w - 2 * Math.max(r, 2 * line), 1.5f * line, line, accent);
@@ -463,7 +463,7 @@ public abstract class Addon {
                 int main = Pen.alpha(a == 0 ? Look.accent() : text(), light), soft = Pen.alpha(text(), 0.75 * light);
                 if (a % 90 == 0) shadowed(p, names[a / 45], at, row, 10, true, main);
                 else if (a % 45 == 0 && scale > 0) shadowed(p, scale == 1 ? names[a / 45] : "" + a, at, row, 7, false, soft);
-                else {
+                else if (a % 90 != 15 && a % 90 != 75) { // tuż obok liter kreski by na nie wchodziły
                     float h = (a % 45 == 0 ? 8 : 4) * p.u, t = Math.max(1, Math.round(p.u * 0.9f)), d = Math.max(1, p.u * 0.6f);
                     if (!plate) p.rect(at - t / 2f + d, row - h / 2 + d, t, h, Pen.alpha(0x90000000, light));
                     p.rect(at - t / 2f, row - h / 2, t, h, soft);
