@@ -4,6 +4,7 @@ import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiPipeline;
@@ -47,8 +48,10 @@ final class Target extends Addon {
         {Items.SHEARS},
         {Items.WOODEN_SWORD, Items.STONE_SWORD, Items.COPPER_SWORD, Items.IRON_SWORD, Items.DIAMOND_SWORD, Items.NETHERITE_SWORD}};
 
-    /** Wiersz pod nazwą: ikony przedmiotów i napis; color 0 = zwykły. */
-    record Row(List<ItemStack> items, String text, int color) {}
+    /** Wiersz pod nazwą: ikony przedmiotów i napis, pełny oraz krótki; color 0 = zwykły. */
+    record Row(List<ItemStack> items, String text, String brief, int color) {
+        Row(List<ItemStack> items, String text, int color) { this(items, text, text, color); }
+    }
     record Info(ItemStack icon, String title, float life, float max, List<Row> rows) {}
 
     private Info info;
@@ -60,17 +63,30 @@ final class Target extends Addon {
 
     Target() {
         super("target", true, false, 0.5, 0.16,
+            Opt.choice("lines", "Lines", "Liczba linijek", "One line uses short descriptions", "Przy małej liczbie linijek opisy są krótsze", 0, "As many as needed", "Ile potrzeba", "1", "1", "2", "2", "3", "3", "4", "4"),
+            Opt.toggle("icon", "Picture", "Obrazek", "Picture of the block or creature", "Obrazek bloku albo stworzenia", true),
             Opt.toggle("blocks", "Blocks", "Bloki", "Shows the block you look at", "Pokazuje blok, na który patrzysz", true),
-            Opt.toggle("tool", "Best tool", "Najlepsze narzędzie", "What you need to break the block and how long it takes", "Czym rozbić blok i ile to potrwa", true),
-            Opt.toggle("spawn", "Monsters on the block", "Potwory na bloku", "Whether monsters can appear on top of it", "Czy potwory mogą się na nim pojawić", true),
-            Opt.toggle("mobs", "Creatures and players", "Stworzenia i gracze", "Shows name and health", "Pokazuje nazwę i zdrowie", true),
-            Opt.toggle("food", "Breeding food", "Jedzenie do rozmnażania", "What to feed the animal so that it has young", "Czym nakarmić zwierzę, żeby miało młode", true),
+            Opt.toggle("least", "Block: weakest tool", "Blok: najsłabsze narzędzie", "The weakest tool that is enough", "Najsłabsze narzędzie, które wystarczy", true),
+            Opt.toggle("best", "Block: fastest tool", "Blok: najszybsze narzędzie", "The tool that breaks it fastest", "Narzędzie, które rozbije go najszybciej", true),
+            Opt.toggle("time", "Block: breaking time", "Blok: czas rozbijania", "With what you hold now, and whether anything drops", "Tym, co masz w ręce, i czy coś wypadnie", true),
+            Opt.toggle("spawn", "Block: monsters", "Blok: potwory", "Whether monsters can appear on top of it", "Czy potwory mogą się na nim pojawić", true),
+            Opt.toggle("mobs", "Creatures and players", "Stworzenia i gracze", "Shows who you look at", "Pokazuje, na kogo patrzysz", true),
+            Opt.toggle("life", "Creature: health", "Stworzenie: zdrowie", "Hearts and a bar", "Serce, liczba i pasek", true),
+            Opt.toggle("armor", "Creature: armor", "Stworzenie: zbroja", "Armor points", "Punkty zbroi", true),
+            Opt.toggle("state", "Creature: details", "Stworzenie: szczegóły", "Species, whether it is a baby or needs taming", "Gatunek, czy to młode i czy trzeba je oswoić", true),
+            Opt.toggle("food", "Creature: breeding food", "Stworzenie: jedzenie", "What to feed the animal so that it has young", "Czym nakarmić zwierzę, żeby miało młode", true),
             Opt.slider("far", "Creature distance", "Zasięg stworzeń", "From how far creatures are shown", "Z jak daleka pokazywać stworzenia", 4, 32, 2, 12, " m"));
     }
 
     String name() { return t("Looking at", "Patrzysz na"); }
     String about() { return t("Block with the best tool, or a creature with its health and food", "Blok i najlepsze narzędzie albo stworzenie, jego zdrowie i jedzenie"); }
-    boolean uses(Opt o) { return o.id.equals("tool") || o.id.equals("spawn") ? opt("blocks").on() : !(o.id.equals("food") || o.id.equals("far")) || opt("mobs").on(); }
+    boolean uses(Opt o) {
+        return switch (o.id) {
+            case "least", "best", "time", "spawn" -> opt("blocks").on();
+            case "life", "armor", "state", "food", "far" -> opt("mobs").on();
+            default -> true;
+        };
+    }
 
     Info info() {
         Minecraft mc = Minecraft.getInstance();
@@ -111,25 +127,31 @@ final class Target extends Addon {
         BlockState state = mc.level.getBlockState(pos);
         if (state.isAir()) return null;
         List<Row> rows = new ArrayList<>();
-        if (opt("tool").on()) tools(mc, state, pos, rows);
+        tools(mc, state, pos, rows);
         if (opt("spawn").on()) {
             int danger = LightGrid.danger(mc.level, pos.above());
-            rows.add(new Row(List.of(), t("Monsters: ", "Potwory: ") + switch (danger) {
+            String title = t("Monsters: ", "Potwory: ");
+            rows.add(new Row(List.of(), title + switch (danger) {
                 case 2 -> t("at any time", "o każdej porze");
                 case 1 -> t("only at night", "tylko w nocy");
                 case 0 -> t("no, enough light", "nie, jest dość światła");
                 default -> t("never here", "tu się nie pojawią");
+            }, title.toLowerCase(Locale.ROOT) + switch (danger) {
+                case 2 -> t("always", "zawsze");
+                case 1 -> t("night", "w nocy");
+                default -> t("no", "nie");
             }, danger == 2 ? BAD : danger == 1 ? 0xFFFACC15 : 0));
         }
         ItemStack icon = state.getCloneItemStack(mc.level, pos, false);
         return new Info(icon, state.getBlock().getName().getString(), 0, 0, rows);
     }
 
-    private static void tools(Minecraft mc, BlockState state, BlockPos pos, List<Row> rows) {
+    private void tools(Minecraft mc, BlockState state, BlockPos pos, List<Row> rows) {
         if (state.getDestroySpeed(mc.level, pos) < 0) {
             rows.add(new Row(List.of(), t("Cannot be broken", "Nie da się rozbić"), BAD));
             return;
         }
+        boolean wantLeast = opt("least").on(), wantBest = opt("best").on();
         boolean needs = state.requiresCorrectToolForDrops();
         ItemStack best = ItemStack.EMPTY, least = ItemStack.EMPTY;
         float speed = 1;
@@ -148,31 +170,33 @@ final class Target extends Addon {
                 }
             }
         }
-        if (!needs) rows.add(new Row(List.of(), t("Any tool or your hand will do", "Wystarczy ręka"), 0));
-        else if (!least.isEmpty()) rows.add(new Row(List.of(least), t("At least: ", "Co najmniej: ") + name(least), 0));
-        if (!best.isEmpty()) rows.add(new Row(List.of(best), t("Fastest: ", "Najszybciej: ") + name(best), 0));
+        if (wantLeast && !needs) rows.add(new Row(List.of(), t("Any tool or your hand will do", "Wystarczy ręka"), t("hand", "ręka"), 0));
+        else if (wantLeast && !least.isEmpty()) rows.add(new Row(List.of(least), t("At least: ", "Co najmniej: ") + name(least), "min.", 0));
+        if (wantBest && !best.isEmpty()) rows.add(new Row(List.of(best), t("Fastest: ", "Najszybciej: ") + name(best), t("best", "najl."), 0));
+        if (!opt("time").on()) return;
         float part = state.getDestroyProgress(mc.player, mc.level, pos);
         boolean drops = !needs || mc.player.getMainHandItem().isCorrectToolForDrops(state);
         String time = part >= 1 ? t("at once", "od razu") : part <= 0 ? "—" : Health.number((float) Math.ceil(1 / part) / 20) + " s";
-        rows.add(new Row(List.of(), t("Now: ", "Teraz: ") + time + (drops ? "" : t(", drops nothing", ", nic nie wypadnie")), drops ? GOOD : BAD));
+        rows.add(new Row(List.of(), t("Now: ", "Teraz: ") + time + (drops ? "" : t(", drops nothing", ", nic nie wypadnie")), time + (drops ? "" : t(", no drop", ", bez łupu")), drops ? GOOD : BAD));
     }
 
     private Info entity(Entity e) {
         List<Row> rows = new ArrayList<>();
         ItemStack icon = e.getPickResult();
+        boolean state = opt("state").on();
         String title = e.getDisplayName().getString().replaceAll("§.", "");
-        if (e.hasCustomName()) rows.add(new Row(List.of(), e.getType().getDescription().getString(), 0));
+        if (state && e.hasCustomName()) rows.add(new Row(List.of(), e.getType().getDescription().getString(), 0));
         if (!(e instanceof LivingEntity who)) return new Info(icon == null ? ItemStack.EMPTY : icon, title, 0, 0, rows);
-        if (who.getArmorValue() > 0) rows.add(new Row(List.of(), t("Armor: ", "Zbroja: ") + who.getArmorValue(), 0));
-        if (e instanceof AgeableMob a && a.isBaby()) rows.add(new Row(List.of(), t("Baby", "Młode"), 0));
+        if (opt("armor").on() && who.getArmorValue() > 0) rows.add(new Row(List.of(), t("Armor: ", "Zbroja: ") + who.getArmorValue(), 0));
+        if (state && e instanceof AgeableMob a && a.isBaby()) rows.add(new Row(List.of(), t("Baby", "Młode"), 0));
         if (opt("food").on()) {
             List<ItemStack> food = foods.computeIfAbsent(e.getType(), x -> food(e));
             if (!food.isEmpty()) {
-                if (e instanceof TamableAnimal a && !a.isTame() || e instanceof AbstractHorse h && !(e instanceof Camel) && !h.isTamed()) rows.add(new Row(List.of(), t("Tame it first", "Najpierw oswój"), 0xFFFACC15));
-                rows.add(new Row(food.subList(0, Math.min(6, food.size())), t("Breeding", "Rozmnażanie") + (food.size() > 6 ? " +" + (food.size() - 6) : food.size() == 1 ? ": " + name(food.getFirst()) : ""), 0));
+                if (state && (e instanceof TamableAnimal a && !a.isTame() || e instanceof AbstractHorse h && !(e instanceof Camel) && !h.isTamed())) rows.add(new Row(List.of(), t("Tame it first", "Najpierw oswój"), 0xFFFACC15));
+                rows.add(new Row(food.subList(0, Math.min(6, food.size())), t("Breeding", "Rozmnażanie") + (food.size() > 6 ? " +" + (food.size() - 6) : food.size() == 1 ? ": " + name(food.getFirst()) : ""), food.size() > 6 ? "+" + (food.size() - 6) : "", 0));
             }
         }
-        return new Info(icon == null ? ItemStack.EMPTY : icon, title, Math.max(0, who.getHealth()) + who.getAbsorptionAmount(), who.getMaxHealth(), rows);
+        return new Info(icon == null ? ItemStack.EMPTY : icon, title, Math.max(0, who.getHealth()) + who.getAbsorptionAmount(), opt("life").on() ? who.getMaxHealth() : 0, rows);
     }
 
     /** Czym karmić, żeby były młode. Konie i osadnicy jedzą więcej rzeczy, niż potrzeba do rozmnażania. */
@@ -190,61 +214,117 @@ final class Target extends Addon {
         return out;
     }
 
-    private static float wide(Pen p, Row r) { return p.width(r.text, 8, false) + (r.items.isEmpty() ? 0 : (r.items.size() * 13 + 2) * p.u); }
+    // ------------------------------------------------------------ rysowanie
+
+    /** Kawałek linijki: nazwa (row i life puste), zdrowie albo wiersz. */
+    private record Part(Info info, boolean life, Row row, boolean brief) {
+        private boolean title() { return !life && row == null; }
+        private String text() { return title() ? info.title : life ? Health.number(info.life) + " / " + Health.number(info.max) : brief ? row.brief : row.text; }
+        float width(Pen p) {
+            if (title()) return p.width(info.title, 10, true);
+            if (life) return p.width(text(), 8, true) + (brief ? 11 : 46) * p.u;
+            float items = row.items.size() * 13 * p.u;
+            return text().isEmpty() ? items : items + p.width(text(), 8, false) + (items > 0 ? 2 * p.u : 0);
+        }
+    }
+
+    /** Dzieli treść na linijki. Gdy jest ich za dużo, łączy sąsiednie tak, żeby całość była jak najwęższa. */
+    private List<List<Part>> lines(Pen p, Info i) {
+        int limit = opt("lines").v, count = 1 + (i.max > 0 ? 1 : 0) + i.rows.size();
+        boolean brief = limit > 0 && count > limit;
+        List<Part> parts = new ArrayList<>();
+        parts.add(new Part(i, false, null, brief));
+        if (i.max > 0) parts.add(new Part(i, true, null, brief));
+        for (Row r : i.rows) parts.add(new Part(i, false, r, brief));
+        if (!brief) return parts.stream().map(List::of).toList();
+        float room = 0;
+        for (Part a : parts) room = Math.max(room, a.width(p));
+        while (true) {
+            List<List<Part>> out = new ArrayList<>();
+            float used = 0, next = Float.MAX_VALUE;
+            for (Part a : parts) {
+                float w = a.width(p), with = used + GAP * p.u + w;
+                if (!out.isEmpty() && with <= room) {
+                    out.getLast().add(a);
+                    used = with;
+                } else {
+                    if (!out.isEmpty()) next = Math.min(next, with);
+                    out.add(new ArrayList<>(List.of(a)));
+                    used = w;
+                }
+            }
+            if (out.size() <= limit) return out;
+            room = next; // najmniejsza szerokość, przy której coś się jeszcze zmieści
+        }
+    }
+    private static final int GAP = 9;
+
+    private static float wide(Pen p, List<Part> line) {
+        float w = (line.size() - 1) * GAP * p.u;
+        for (Part a : line) w += a.width(p);
+        return w;
+    }
+    private static float high(List<Part> line) { return line.stream().anyMatch(Part::title) ? 15 : line.stream().anyMatch(a -> a.life || a.row != null && !a.row.items.isEmpty()) ? 14 : 11; }
+    private boolean icon(Info i) { return opt("icon").on() && !i.icon.isEmpty(); }
 
     float width(Pen p) {
         Info i = info();
         if (i == null) return 0;
-        float w = p.width(i.title, 10, true);
-        if (i.max > 0) w = Math.max(w, 82 * p.u);
-        for (Row r : i.rows) w = Math.max(w, wide(p, r));
-        return w + (i.icon.isEmpty() ? 14 : 34) * p.u;
+        float w = 0;
+        List<List<Part>> lines = lines(p, i);
+        for (List<Part> line : lines) w = Math.max(w, wide(p, line));
+        return w + (icon(i) ? lines.size() == 1 ? 29 : 34 : 14) * p.u;
     }
 
     float height(Pen p) {
         Info i = info();
         if (i == null) return 0;
-        float h = 20 + (i.max > 0 ? 13 : 0);
-        for (Row r : i.rows) h += r.items.isEmpty() ? 11 : 14;
-        return Math.max(h + (h > 20 ? 3 : 0), i.icon.isEmpty() ? 0 : 24) * p.u;
+        List<List<Part>> lines = lines(p, i);
+        if (lines.size() == 1) return 18 * p.u;
+        float h = 7;
+        for (List<Part> line : lines) h += high(line);
+        return Math.max(h, icon(i) ? 24 : 0) * p.u;
     }
 
     void paint(Pen p, float x, float y) {
         Info i = info();
         if (i == null) return;
-        float w = width(p), h = height(p);
+        List<List<Part>> lines = lines(p, i);
+        boolean one = lines.size() == 1;
+        float w = width(p), h = height(p), left = x + 7 * p.u, at = y + (one ? 1.5f : 3) * p.u, right = x + w - 7 * p.u;
         plate(p, x, y, w, h);
-        float left = x + 7 * p.u;
-        if (!i.icon.isEmpty()) {
-            p.item(i.icon, left - p.u, y + 4 * p.u, p.u);
-            left += 20 * p.u;
+        if (icon(i)) {
+            p.item(i.icon, left - (one ? 2 : 1) * p.u, y + (one ? 3 : 4) * p.u, p.u * (one ? 0.75f : 1));
+            left += (one ? 15 : 20) * p.u;
         }
-        float at = y + 10.5f * p.u;
-        if (i.max <= 0 && i.rows.isEmpty()) at = y + h / 2;
-        p.text(i.title, left, at, 10, true, text());
-        at = y + 20 * p.u;
-        if (i.max > 0) {
-            int s = Math.round(9 * p.u), top = Math.round(at + p.u);
-            p.g.blitSprite(GuiPipeline.TEXTURED, Health.EMPTY, Math.round(left), top, s, s);
-            p.g.blitSprite(GuiPipeline.TEXTURED, Health.FULL, Math.round(left), top, s, s);
-            String hp = Health.number(i.life) + " / " + Health.number(i.max);
-            float from = left + 12 * p.u, tw = p.width(hp, 8, true), bar = x + w - 7 * p.u - from - tw - 4 * p.u, part = Math.clamp(i.life / i.max, 0, 1);
-            p.text(hp, from, at + 5.5f * p.u, 8, true, text());
-            from += tw + 4 * p.u;
-            if (bar > 10 * p.u) {
-                p.round(from, at + 4 * p.u, bar, 3 * p.u, 1.5f * p.u, 0x40FFFFFF);
-                if (part > 0) p.round(from, at + 4 * p.u, Math.max(3 * p.u, bar * part), 3 * p.u, 1.5f * p.u, part > 0.5f ? GOOD : part > 0.25f ? 0xFFFACC15 : BAD);
+        for (List<Part> line : lines) {
+            float tx = left, mid = at + high(line) * p.u / 2;
+            for (Part a : line) {
+                if (tx > left) p.round(tx - (GAP / 2f + 0.75f) * p.u, mid - 0.75f * p.u, 1.5f * p.u, 1.5f * p.u, p.u, soft());
+                part(p, a, tx, mid, right);
+                tx += a.width(p) + GAP * p.u;
             }
-            at += 13 * p.u;
+            at += high(line) * p.u;
         }
-        for (Row r : i.rows) {
-            float high = (r.items.isEmpty() ? 11 : 14) * p.u, tx = left;
-            for (ItemStack s : r.items) {
-                p.item(s, tx, at + p.u, p.u * 0.75f);
-                tx += 13 * p.u;
+    }
+
+    private void part(Pen p, Part a, float x, float mid, float right) {
+        if (a.title()) p.text(a.text(), x, mid, 10, true, text());
+        else if (a.life) {
+            int s = Math.round(9 * p.u), top = Math.round(mid - s / 2f);
+            p.g.blitSprite(GuiPipeline.TEXTURED, Health.EMPTY, Math.round(x), top, s, s);
+            p.g.blitSprite(GuiPipeline.TEXTURED, Health.FULL, Math.round(x), top, s, s);
+            p.text(a.text(), x + 11 * p.u, mid, 8, true, text());
+            if (a.brief) return;
+            float from = x + 16 * p.u + p.width(a.text(), 8, true), bar = right - from, part = Math.clamp(a.info.life / a.info.max, 0, 1);
+            p.round(from, mid - 1.5f * p.u, bar, 3 * p.u, 1.5f * p.u, 0x40FFFFFF);
+            if (part > 0) p.round(from, mid - 1.5f * p.u, Math.max(3 * p.u, bar * part), 3 * p.u, 1.5f * p.u, part > 0.5f ? GOOD : part > 0.25f ? 0xFFFACC15 : BAD);
+        } else {
+            for (ItemStack s : a.row.items) {
+                p.item(s, x, mid - 6 * p.u, p.u * 0.75f);
+                x += 13 * p.u;
             }
-            p.text(r.text, tx + (r.items.isEmpty() ? 0 : 2 * p.u), at + high / 2, 8, false, r.color == 0 ? soft() : r.color);
-            at += high;
+            p.text(a.text(), x + (a.row.items.isEmpty() ? 0 : 2 * p.u), mid, 8, false, a.row.color == 0 ? soft() : a.row.color);
         }
     }
 }

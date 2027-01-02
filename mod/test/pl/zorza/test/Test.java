@@ -182,8 +182,12 @@ public final class Test implements ClientModInitializer {
         then(2, () -> shot("27-blok"));
         then(25, () -> { int i = 1; for (Addon a : Addon.ALL) if (a.visible) a.opt("skin").v = i++ % 9; Addon.COORDS.opt("rainbow").v = 1; mc.player.setXRot(20);
             cmd("execute at @s positioned ~3 ~ ~ run setblock ~ ~ ~ obsidian", "execute at @s run summon wolf ~2 ~ ~4 {NoAI:1b}"); });
-        then(2, () -> shot("28-chmurki"));
+        then(2, () -> { shot("28-chmurki"); Addon.TARGET.opt("skin").v = 0; Addon.TARGET.opt("lines").v = 1; });
+        then(2, () -> { shot("31-blok-1"); Addon.TARGET.opt("lines").v = 2; });
+        then(2, () -> shot("32-blok-2"));
         then(12, () -> cmd("execute at @s positioned ~3 ~ ~ run setblock ~ ~ ~ air", "execute at @s run summon cow ~4 ~ ~ {NoAI:1b}"));
+        then(2, () -> { shot("33-krowa-2"); Addon.TARGET.opt("lines").v = 1; });
+        then(2, () -> { shot("34-krowa-1"); Addon.TARGET.opt("lines").v = 0; });
         then(2, () -> { shot("29-krowa"); for (Addon a : Addon.ALL) if (a.visible) { a.opt("skin").v = 0; a.opt("rainbow").v = 0; } cmd("kill @e[type=cow]", "kill @e[type=wolf]"); });
         then(20, () -> mc.player.setXRot(0));
         then(2, () -> { mc.player.setYRot(-142); Addon.COMPASS.opt("style").v = 1; });
