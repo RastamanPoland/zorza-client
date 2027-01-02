@@ -108,7 +108,7 @@ public final class Test implements ClientModInitializer {
         then(4, () -> wake());
         then(50, () -> { Addon.TOASTS.on = true; Addon.HITBOX.opt("color").v = 0xFF3DDC97; cmd("time set noon", "effect give @s speed 90 1", "item replace entity @s armor.head with diamond_helmet[damage=300]", "item replace entity @s armor.chest with netherite_chestplate[damage=100]", "item replace entity @s weapon.mainhand with diamond_sword[damage=40]", "item replace entity @s hotbar.3 with arrow 17"); });
         then(10, () -> {
-            for (Addon a : Addon.ALL) if (a.visible) a.on = true;
+            for (Addon a : Addon.ALL) if (a.visible || a == Addon.HEARTS || a == Addon.DAMAGE || a == Addon.CHATCOPY) a.on = true;
             fov = mc.gameRenderer.mainCamera().getFov();
             Zorza.zoomKey.setDown(true);
         });
@@ -181,20 +181,14 @@ public final class Test implements ClientModInitializer {
         then(2, () -> { double x = Addon.FPS.x; key(InputConstants.KEY_RIGHT); check("strzalka", Addon.FPS.x > x); shot("15-ukladanie");
             double[] c = menu().where("place:card");
             check("karta przy dodatku", c != null);
-            double gs = mc.getWindow().getGuiScale(), right = 40, bottom = 0;
             int before = Addon.FPS.opt("size").v;
-            // dolny prawy róg FPS: szukamy go, przesuwając myszkę po przekątnej
-            double px = Addon.FPS.x * mc.getWindow().getWidth(), py = Addon.FPS.y * mc.getWindow().getHeight();
-            for (int dx = -40; dx < 260 && Addon.FPS.opt("size").v == before; dx += 4) for (int dy = 0; dy < 90 && Addon.FPS.opt("size").v == before; dy += 4) {
-                double x0 = (px + dx) / gs, y0 = (py + dy) / gs;
-                mc.gui.screen().mouseClicked(at(x0, y0, 1), false);
-                mc.gui.screen().mouseDragged(at(x0 + 40, y0 + 15, 1), 0, 0);
-                if (Addon.FPS.opt("size").v <= before) { mc.gui.screen().mouseReleased(at(x0 + 40, y0 + 15, 1)); click("place:undo"); continue; }
-                frame();
-                shot("20-rozciaganie");
-                mc.gui.screen().mouseReleased(at(x0 + 40, y0 + 15, 1));
-            }
-            check("ciagniecie za rog powieksza " + before + " -> " + Addon.FPS.opt("size").v, Addon.FPS.opt("size").v > before);
+            double[] r = menu().corner();
+            mc.gui.screen().mouseClicked(at(r[0], r[1], 1), false);
+            mc.gui.screen().mouseDragged(at(r[0] + 40, r[1] + 15, 1), 0, 0);
+            double[] r2 = menu().corner();
+            int bigger = Addon.FPS.opt("size").v;
+            mc.gui.screen().mouseReleased(at(r[0] + 40, r[1] + 15, 1));
+            check("ciagniecie za rog powieksza " + before + " -> " + bigger + ", rog przesuniety o " + Math.round(r2[0] - r[0]) + " " + Math.round(r2[1] - r[1]), bigger > before && Math.abs(r2[0] - r[0] - 40) < 6 && Math.abs(r2[1] - r[1] - 15) < 6);
             click("place:undo");
             check("cofniecie wielkosci", Addon.FPS.opt("size").v == before);
             click("place:undo"); click("place:undo"); check("cofnij " + Addon.FPS.x, Addon.FPS.x < 0.1); });
@@ -202,6 +196,7 @@ public final class Test implements ClientModInitializer {
         then(2, () -> {
             mc.gui.hud.getChat().addClientSystemMessage(net.minecraft.network.chat.Component.literal("§aPierwsza wiadomość do skopiowania, na tyle długa, żeby zajęła na czacie więcej niż jeden wiersz tekstu"));
             mc.gui.hud.getChat().addClientSystemMessage(net.minecraft.network.chat.Component.literal("Druga wiadomość"));
+            Addon.CHATCOPY.on = true;
             mc.gui.setScreen(new net.minecraft.client.gui.screens.ChatScreen("", false));
         });
         then(3, () -> {
@@ -221,18 +216,18 @@ public final class Test implements ClientModInitializer {
         then(2, () -> { check("hitboxy", mc.debugEntries.isCurrentlyEnabled(DebugScreenEntries.ENTITY_HITBOXES)); check("dodatki widoczne przy hitboxach", Addon.shown()); shot("16-hitboxy"); mc.options.setCameraType(CameraType.FIRST_PERSON); mc.options.keyPlayerList.setDown(true); });
         then(4, () -> {});
         then(2, () -> { shot("17-dynia-deszcz"); mc.options.keyPlayerList.setDown(false); Addon.HITBOX.on = false; });
-        then(2, () -> {
-            Addon.PUMPKIN.on = false; Addon.DAMAGE.on = Addon.HEARTS.on = true;
+        then(30, () -> {
+            Addon.PUMPKIN.on = Addon.WAYPOINTS.on = false; Addon.DAMAGE.on = Addon.HEARTS.on = true;
             mc.player.setYRot(-90); mc.player.setXRot(10);
             cmd("item replace entity @s armor.head with air", "kill @e[type=!player]", "execute at @s run summon cow ~4 ~ ~ {NoAI:1b,Health:7f}", "execute at @s run summon iron_golem ~7 ~ ~2 {NoAI:1b}", "execute at @s run summon zombie ~5 ~ ~-3 {NoAI:1b,Health:13f}");
         });
-        then(30, () -> cmd("damage @e[type=cow,limit=1,sort=nearest] 3 minecraft:player_attack by @p", "damage @e[type=zombie,limit=1,sort=nearest] 2 minecraft:generic"));
-        then(5, () -> {
+        then(6, () -> cmd("damage @e[type=cow,limit=1,sort=nearest] 3 minecraft:player_attack by @p", "damage @e[type=zombie,limit=1,sort=nearest] 2 minecraft:generic"));
+        then(4, () -> {
             check("liczby obrazen: " + pl.zorza.mod.Health.POPS.stream().map(a -> "" + a.amount()).toList(), pl.zorza.mod.Health.POPS.size() == 1 && pl.zorza.mod.Health.POPS.getFirst().amount() == 3);
             shot("22-serca"); Addon.HEARTS.opt("style").v = 1;
         });
         then(4, () -> { shot("23-liczba"); Addon.HEARTS.opt("style").v = 2; });
-        then(4, () -> { shot("24-pasek"); Addon.DAMAGE.on = Addon.HEARTS.on = false; });
+        then(4, () -> { shot("24-pasek"); Addon.DAMAGE.on = Addon.HEARTS.on = false; Addon.WAYPOINTS.on = true; });
         then(4, () -> cmd("execute at @s run summon cow ~4 ~ ~ {NoAI:1b}"));
         then(20, () -> { check("hitboxy wylaczone", !mc.debugEntries.isCurrentlyEnabled(DebugScreenEntries.ENTITY_HITBOXES)); mc.gameMode.attack(mc.player, mc.level.entitiesForRendering().iterator().next()); cmd("gamemode survival", "kill @s"); });
         then(10, () -> { check("waypoint po smierci", Ways.LIST.stream().anyMatch(w -> w.name.equals("Ostatnia śmierć"))); mc.player.respawn(); });
@@ -330,7 +325,7 @@ public final class Test implements ClientModInitializer {
     private static void tap(KeyMapping k) { KeyMapping.click(InputConstants.getKey(k.saveString())); }
     private static void cmd(String... all) { for (String c : all) mc.player.connection.sendCommand(c); }
     private static MouseButtonEvent at(double x, double y, int button) { return new MouseButtonEvent(x, y, new MouseButtonInfo(button, 0)); }
-    private static void check(String what, boolean ok) { System.out.println("TEST " + (ok ? "OK   " : "ZLE  ") + what); }
+    private static void check(String what, boolean ok) { System.out.println("TEST " + (ok ? "OK   " : "ZLE  ") + what + (ok ? "" : " [okno aktywne: " + mc.isWindowActive() + ", ekran: " + (mc.gui.screen() == null ? "brak" : mc.gui.screen().getClass().getSimpleName()) + "]")); }
     private static void shot(String name) { Screenshot.grab(mc.gameDirectory, name + ".png", mc.gameRenderer.mainRenderTarget(), 1, c -> {}); }
 
     private static byte[] logo() {

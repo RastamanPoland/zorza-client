@@ -788,7 +788,7 @@ public final class ZorzaScreen extends Screen {
         oy = y;
         bar = new float[]{x, y, pw * k, ph * k};
         box(p, 0, 0, pw, ph, 14, 0xF00B0F1D);
-        p.center(p.cut(t("Drag to move. Pull a corner or use the wheel to resize.", "Przeciągnij, żeby przesunąć. Pociągnij róg albo użyj kółka, żeby zmienić wielkość."), 8.5f, false, (pw - 16) * k), sx(pw / 2), sy(14), 8.5f, false, Look.MUTED);
+        p.center(p.cut(t("Drag to move. Pull a corner or use the wheel to resize.", "Przeciągnij, żeby przesunąć. Wielkość zmienia róg albo kółko myszy."), 8.5f, false, (pw - 16) * k), sx(pw / 2), sy(14), 8.5f, false, Look.MUTED);
         button(p, "place:undo", 10, 27, 62, 25, null, t("Undo", "Cofnij"), 0, this::undo);
         button(p, "place:reset", 77, 27, 100, 25, null, t("Default layout", "Układ domyślny"), 0, () -> {
             remember();
@@ -856,6 +856,9 @@ public final class ZorzaScreen extends Screen {
             Addon.sample = false;
         }
     }
+
+    /** Dolny prawy róg wybranego dodatku, w jednostkach gry. Używane przez test moda. */
+    public double[] corner() { return measure(p -> new double[]{(chosen.left(p) + chosen.width(p)) / scale(), (chosen.top(p) + chosen.height(p)) / scale()}); }
 
     /** Środek miejsca o podanej nazwie, w jednostkach gry. Używane przez test moda. */
     public double[] where(String id) {

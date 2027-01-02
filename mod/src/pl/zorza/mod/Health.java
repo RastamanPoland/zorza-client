@@ -10,6 +10,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.decoration.ArmorStand;
@@ -26,6 +27,8 @@ public final class Health {
     public static final List<Pop> POPS = new ArrayList<>();
     /** Zdrowie z poprzedniego ticku, według numeru stworzenia. */
     private static Map<Integer, Float> before = new HashMap<>();
+    /** Stworzenia trafione przez gracza i tick, w którym to było. */
+    private static final Map<Integer, Integer> MINE = new HashMap<>();
     /** Stworzenia, które gracz naprawdę widzi; przez ściany serduszek nie ma. */
     private static List<LivingEntity> seen = List.of();
     private static Object level;
@@ -35,6 +38,13 @@ public final class Health {
 
     private static float life(LivingEntity e) { return Math.max(0, e.getHealth()) + e.getAbsorptionAmount(); }
 
+    /** Trafienie zgłoszone przez serwer; liczy się też strzała albo trójząb gracza. */
+    public static void hurt(LivingEntity who, DamageSource source) {
+        if (!Addon.DAMAGE.on || !who.level().isClientSide()) return;
+        if (source.getEntity() != null && source.getEntity() == Minecraft.getInstance().player) MINE.put(who.getId(), ticks);
+        else MINE.remove(who.getId());
+    }
+
     static void tick() {
         Minecraft mc = Minecraft.getInstance();
         boolean hearts = Addon.HEARTS.on, damage = Addon.DAMAGE.on;
@@ -43,11 +53,13 @@ public final class Health {
             before = new HashMap<>();
             seen = List.of();
             POPS.clear();
+            MINE.clear();
             if (mc.player == null || !hearts && !damage) return;
         }
         Map<Integer, Float> now = new HashMap<>();
         List<LivingEntity> visible = new ArrayList<>();
         boolean look = ticks++ % 3 == 0;
+        MINE.values().removeIf(t -> ticks - t > 20);
         for (Entity e : mc.level.entitiesForRendering()) {
             if (!(e instanceof LivingEntity who) || e == mc.player || e instanceof ArmorStand || mc.player.distanceToSqr(e) > FAR * FAR) continue;
             float life = life(who);
@@ -64,8 +76,7 @@ public final class Health {
 
     private static void changed(Player me, LivingEntity who, float lost) {
         if (lost < 0 && !Addon.DAMAGE.opt("heal").on() || who.isInvisibleTo(me)) return;
-        var source = who.getLastDamageSource(20);
-        boolean mine = source != null && source.getEntity() == me; // także strzała albo trójząb gracza
+        boolean mine = MINE.containsKey(who.getId());
         if (!mine && (lost < 0 ? !me.hasLineOfSight(who) : Addon.DAMAGE.opt("who").v == 0 || !me.hasLineOfSight(who))) return;
         if (POPS.size() >= 64) POPS.removeFirst();
         POPS.add(new Pop(who.position().add(0, who.getBbHeight() * 0.75, 0), Math.abs(lost), lost < 0, System.nanoTime(), (float) Math.random() * 2 - 1));

@@ -20,8 +20,8 @@ abstract class HudMixin {
     private void zorza$draw(GuiGraphicsExtractor g, CallbackInfo ci) {
         if (!Addon.shown()) return;
         g.nextStratum();
-        Health.drawAll(g);
         Ways.drawAll(g);
+        Health.drawAll(g);
         Addon.drawAll(g);
     }
 
