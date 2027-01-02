@@ -14,8 +14,6 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.LightLayer;
-import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.HitResult;
 
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
@@ -85,9 +83,7 @@ public abstract class Addon {
                 if (p.getInventory().getItem(i).is(p.getMainHandItem().getItem())) n += p.getInventory().getItem(i).getCount();
             return "" + n;
         }, () -> mc().player == null || mc().player.getMainHandItem().isEmpty() ? "" : mc().player.getMainHandItem().getHoverName().getString());
-    public static final Addon TARGET = new Line("target", "Looking at", "Patrzysz na", "Name of the block in front of you", "Nazwa bloku, na który patrzysz", false, 0.5, 0.11,
-        () -> mc().level != null && mc().hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK
-            ? mc().level.getBlockState(hit.getBlockPos()).getBlock().getName().getString() : "", () -> "");
+    public static final Addon TARGET = new Target();
     public static final Addon LIGHT = new Line("light", "Light level", "Poziom światła", "Light from torches where you stand; monsters appear at 0", "Światło pochodni tam, gdzie stoisz; potwory pojawiają się przy 0", false, 0.992, 0.09,
         () -> mc().player == null || mc().level == null ? "15" : "" + mc().level.getBrightness(LightLayer.BLOCK, mc().player.blockPosition()), () -> t("light", "światło"));
     public static final Addon MEMORY = new Line("memory", "Memory", "Pamięć", "Memory used by the game", "Pamięć zajęta przez grę", false, 0.992, 0.012,
@@ -96,7 +92,7 @@ public abstract class Addon {
             return (r.totalMemory() - r.freeMemory()) * 100 / r.maxMemory() + "%";
         }, () -> "RAM");
     public static final Addon SERVER = new Server();
-    public static final Addon DEATH = new Line("death", "Last death", "Miejsce śmierci", "Where you last died and how far it is", "Miejsce ostatniej śmierci i odległość do niego", false, 0.5, 0.19,
+    public static final Addon DEATH = new Line("death", "Last death", "Miejsce śmierci", "Where you last died and how far it is", "Miejsce ostatniej śmierci i odległość do niego", false, 0.5, 0.4,
         () -> mc().player == null ? "" : mc().player.getLastDeathLocation().map(d -> d.pos().getX() + "  " + d.pos().getY() + "  " + d.pos().getZ()).orElse(""),
         () -> mc().player == null ? "" : mc().player.getLastDeathLocation().map(d -> !d.dimension().equals(mc().level.dimension()) ? t("other dimension", "inny wymiar")
             : Math.round(Math.sqrt(d.pos().distSqr(mc().player.blockPosition()))) + " m").orElse(""));
@@ -197,6 +193,9 @@ public abstract class Addon {
         this.y = startY = y;
         this.opts.addAll(List.of(opts));
         if (visible) this.opts.addAll(List.of(
+            Opt.choice("skin", "Bubble style", "Wygląd chmurki", "How the background looks", "Jak wygląda tło dodatku", 0,
+                "Plain", "Zwykła", "Border", "Ramka", "Glow", "Poświata", "Glass", "Szkło", "Aurora", "Zorza", "Rainbow border", "Tęczowa ramka", "Rainbow", "Tęcza", "Underline", "Podkreślenie", "Minecraft", "Minecraft"),
+            Opt.toggle("rainbow", "Rainbow text", "Tęczowy tekst", "The text slowly changes color", "Tekst powoli zmienia kolory", false),
             Opt.slider("size", "Size", "Rozmiar", "Size of the whole add-on", "Wielkość całego dodatku", 50, 300, 5, 100, "%"),
             Opt.slider("clear", "Background transparency", "Przezroczystość tła", "100 removes the background", "100 całkiem usuwa tło", 0, 100, 5, 40, "%"),
             Opt.slider("corner", "Rounded corners", "Zaokrąglenie rogów", "0 gives square corners", "0 daje kwadratowe rogi", 0, 10, 1, 5, ""),
@@ -228,10 +227,55 @@ public abstract class Addon {
 
     /** Czy opcja ma znaczenie przy obecnych ustawieniach; pozostałych menu nie pokazuje. */
     boolean uses(Opt o) { return true; }
-    final int text() { return opt("color").v; }
+    final int text() { return visible && opt("rainbow").on() ? Pen.rainbow(0, 0.45f) : opt("color").v; }
     final int soft() { return Pen.alpha(text(), 0.62); }
     final int back() { return Pen.alpha(opt("back").v, 1 - opt("clear").v / 100.0); }
     final float corner(Pen p) { return opt("corner").v * p.u; }
+
+    /** Tło dodatku w wybranym wyglądzie. */
+    final void plate(Pen p, float x, float y, float w, float h) {
+        double full = 1 - opt("clear").v / 100.0;
+        float r = corner(p);
+        int line = Math.max(1, Math.round(p.u));
+        int accent = Look.accent();
+        switch (opt("skin").v) {
+            case 1 -> {
+                p.round(x, y, w, h, r, back());
+                p.ring(x, y, w, h, r, line, at -> accent);
+            }
+            case 2 -> {
+                for (int i = 4; i > 0; i--) p.round(x - i * p.u, y - i * p.u, w + 2 * i * p.u, h + 2 * i * p.u, r + i * p.u, Pen.alpha(accent, 0.10));
+                p.round(x, y, w, h, r, back());
+            }
+            case 3 -> {
+                p.round(x, y, w, h, r, Pen.alpha(Pen.mix(opt("back").v, 0xFFFFFFFF, 0.35), full * 0.6));
+                p.ring(x, y, w, h, r, line, at -> 0x50FFFFFF);
+                p.rect(x + Math.max(r, line), y + line, w - 2 * Math.max(r, line), line, 0x60FFFFFF);
+            }
+            case 4 -> p.round(x, y, w, h, r, Pen.alpha(Pen.mix(accent, 0xFF0A0D18, 0.45), full + 0.2), Pen.alpha(Pen.mix(0xFF8B5CF6, 0xFF0A0D18, 0.35), full + 0.2));
+            case 5 -> {
+                p.round(x, y, w, h, r, back());
+                p.ring(x, y, w, h, r, Math.max(line, Math.round(1.3f * p.u)), at -> Pen.rainbow(at / (160 * p.u), 0.75f));
+            }
+            case 6 -> p.sweep(x, y, w, h, r, at -> Pen.alpha(Pen.mix(Pen.rainbow(at / (160 * p.u), 0.8f), 0xFF0A0D18, 0.45), full + 0.2));
+            case 7 -> {
+                p.round(x, y, w, h, r, back());
+                p.round(x + Math.max(r, 2 * line), y + h - 2 * line, w - 2 * Math.max(r, 2 * line), 1.5f * line, line, accent);
+            }
+            case 8 -> { // jak okienko z opisem przedmiotu w grze
+                int dark = Pen.alpha(0xFF100010, Math.min(1, full + 0.3));
+                p.rect(x + line, y, w - 2 * line, h, dark);
+                p.rect(x, y + line, line, h - 2 * line, dark);
+                p.rect(x + w - line, y + line, line, h - 2 * line, dark);
+                int top = 0xB05000FF, low = 0xB028007F;
+                p.rect(x + line, y + line, w - 2 * line, line, top);
+                p.rect(x + line, y + h - 2 * line, w - 2 * line, line, low);
+                p.g.fillGradient(Math.round(x + line), Math.round(y + 2 * line), Math.round(x + 2 * line), Math.round(y + h - 2 * line), top, low);
+                p.g.fillGradient(Math.round(x + w - 2 * line), Math.round(y + 2 * line), Math.round(x + w - line), Math.round(y + h - 2 * line), top, low);
+            }
+            default -> p.round(x, y, w, h, r, back());
+        }
+    }
 
     final Pen pen(Pen p) {
         p.u = p.gui * opt("size").v / 100f;
@@ -336,7 +380,7 @@ public abstract class Addon {
         void paint(Pen p, float x, float y) {
             String v = value(), n = unit.get();
             if (v.isEmpty()) return;
-            p.round(x, y, width(p), height(p), corner(p), back());
+            plate(p, x, y, width(p), height(p));
             p.text(v, x + 6 * p.u, y + 8 * p.u, 9, true, text());
             if (!n.isEmpty()) p.text(n, x + 9 * p.u + p.width(v, 9, true), y + 8 * p.u, 8, false, soft());
         }
@@ -399,7 +443,7 @@ public abstract class Addon {
         private void strip(Pen p, float x, float y, double heading) {
             float w = width(p), mid = x + w / 2, row = y + 13 * p.u;
             boolean plate = opt("plate").on();
-            if (plate) p.round(x, y, w, height(p), corner(p), back());
+            if (plate) plate(p, x, y, w, height(p));
             String[] names = names();
             int scale = opt("scale").v;
             double range = opt("length").v / 2.0; // jeden stopień to zawsze tyle samo miejsca
@@ -438,7 +482,7 @@ public abstract class Addon {
         }
 
         private void badge(Pen p, float x, float y, double heading) {
-            p.round(x, y, width(p), height(p), corner(p), back());
+            plate(p, x, y, width(p), height(p));
             p.arrow(x + 10.5f * p.u, y + 8 * p.u, 10 * p.u, -heading, Look.accent()); // zawsze wskazuje północ
             p.text(names()[(int) Math.round(heading / 45) % 8], x + 19 * p.u, y + 8 * p.u, 9, true, text());
             if (opt("angle").on()) {
@@ -511,7 +555,7 @@ public abstract class Addon {
         float height(Pen p) { return Math.max(16 * p.u, logo(p) + 6 * p.u); }
         void paint(Pen p, float x, float y) {
             float l = logo(p), h = height(p);
-            p.round(x, y, width(p), h, corner(p), back());
+            plate(p, x, y, width(p), h);
             float at = x + 3 * p.u;
             if (l > 0) {
                 int s = Math.round(l), lx = Math.round(at), ly = Math.round(y + (h - s) / 2);
@@ -549,7 +593,8 @@ public abstract class Addon {
         }
         private void key(Pen p, float ox, float oy, float kx, float ky, float w, float h, String label, boolean down) {
             float x = ox + kx * p.u, y = oy + ky * p.u;
-            p.round(x, y, w * p.u, h * p.u, corner(p), down ? Look.accent() : back());
+            if (down) p.round(x, y, w * p.u, h * p.u, corner(p), Look.accent());
+            else plate(p, x, y, w * p.u, h * p.u);
             if (!label.isEmpty()) p.center(p.width(label, 9, true) > (w - 4) * p.u ? label.substring(0, 1) : label, x + w * p.u / 2, y + h * p.u / 2, 9, true, down ? Look.DARK : text());
         }
     }
@@ -572,7 +617,7 @@ public abstract class Addon {
         void paint(Pen p, float x, float y) {
             List<ItemStack> items = items();
             if (items.isEmpty()) return;
-            p.round(x, y, width(p), height(p), corner(p), back());
+            plate(p, x, y, width(p), height(p));
             for (int i = 0; i < items.size(); i++) {
                 ItemStack item = items.get(i);
                 float ry = y + (3 + i * 18) * p.u;
@@ -614,7 +659,7 @@ public abstract class Addon {
         void paint(Pen p, float x, float y) {
             List<MobEffectInstance> list = list();
             if (list.isEmpty()) return;
-            p.round(x, y, width(p), height(p), corner(p), back());
+            plate(p, x, y, width(p), height(p));
             for (int i = 0; i < list.size(); i++) {
                 float ry = y + (3 + i * 23) * p.u;
                 int s = Math.round(18 * p.u);

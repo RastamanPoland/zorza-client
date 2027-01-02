@@ -166,6 +166,14 @@ public final class Test implements ClientModInitializer {
         then(2, () -> { shot("11-waypointy"); mc.gui.screen().onClose(); });
         then(4, () -> { mc.player.setYRot(-90); mc.player.setXRot(0); Addon.WAYPOINTS.opt("label").v = 1; });
         then(2, () -> shot("12-znacznik"));
+        then(6, () -> { mc.player.setXRot(70); });
+        then(2, () -> shot("27-blok"));
+        then(25, () -> { int i = 1; for (Addon a : Addon.ALL) if (a.visible) a.opt("skin").v = i++ % 9; Addon.COORDS.opt("rainbow").v = 1; mc.player.setXRot(20);
+            cmd("execute at @s positioned ~3 ~ ~ run setblock ~ ~1 ~ obsidian", "execute at @s run summon wolf ~2 ~ ~4 {NoAI:1b}"); });
+        then(2, () -> shot("28-chmurki"));
+        then(12, () -> cmd("execute at @s positioned ~3 ~ ~ run setblock ~ ~1 ~ air", "execute at @s run summon cow ~4 ~ ~ {NoAI:1b}"));
+        then(2, () -> { shot("29-krowa"); for (Addon a : Addon.ALL) if (a.visible) { a.opt("skin").v = 0; a.opt("rainbow").v = 0; } cmd("kill @e[type=cow]", "kill @e[type=wolf]"); });
+        then(20, () -> mc.player.setXRot(0));
         then(2, () -> { mc.player.setYRot(-142); Addon.COMPASS.opt("style").v = 1; });
         then(2, () -> { shot("25-tarcza"); Addon.COMPASS.opt("style").v = 2; });
         then(2, () -> { shot("26-plakietka"); mc.player.setYRot(-90); Addon.COMPASS.opt("style").v = 0; });

@@ -121,6 +121,67 @@ final class Pen implements AutoCloseable {
         g.pose().popMatrix();
     }
 
+    /** Kolor tęczy przesuwający się z czasem; „at” to miejsce na tęczy (1 = cały obrót). */
+    static int rainbow(float at, float strength) { return 0xFF000000 | java.awt.Color.HSBtoRGB(at - System.nanoTime() / 1_000_000 % 6000 / 6000f, strength, 1); }
+
+    /** Zaokrąglone tło, którego kolor zależy od odległości od lewej krawędzi. */
+    void sweep(float fx, float fy, float fw, float fh, float fr, java.util.function.IntUnaryOperator color) {
+        int x = Math.round(fx), y = Math.round(fy), x2 = Math.round(fx + fw), y2 = Math.round(fy + fh);
+        int r = Math.min(Math.min(Math.round(fr), 48), Math.min(x2 - x, y2 - y) / 2);
+        if (r > 0) {
+            int u = (r - 1) % 8 * 96, v = (r - 1) / 8 * 96, left = color.applyAsInt(r / 2), right = color.applyAsInt(x2 - x - r / 2);
+            corner(x, y, u, v, r, left);
+            corner(x, y2 - r, u, v + r, r, left);
+            corner(x2 - r, y, u + r, v, r, right);
+            corner(x2 - r, y2 - r, u + r, v + r, r, right);
+            g.fill(x, y + r, x + r, y2 - r, left);
+            g.fill(x2 - r, y + r, x2, y2 - r, right);
+        }
+        int step = Math.max(2, Math.round(gui * 1.5f));
+        for (int i = x + r; i < x2 - r; i += step) g.fill(i, y, Math.min(i + step, x2 - r), y2, color.applyAsInt(i - x));
+    }
+
+    /** Sama ramka po wewnętrznej stronie; kolor zależy od odległości od lewej i górnej krawędzi. */
+    void ring(float fx, float fy, float fw, float fh, float fr, int t, java.util.function.IntUnaryOperator color) {
+        int x = Math.round(fx), y = Math.round(fy), w = Math.round(fx + fw) - x, h = Math.round(fy + fh) - y;
+        int r = Math.min(Math.min(Math.round(fr), 48), Math.min(w, h) / 2), step = Math.max(2, Math.round(gui * 2));
+        if (w <= 2 * t || h <= 2 * t) return;
+        for (int i = r; i < w - r; i += step) {
+            int n = Math.min(step, w - r - i);
+            g.fill(x + i, y, x + i + n, y + t, color.applyAsInt(i));
+            g.fill(x + i, y + h - t, x + i + n, y + h, color.applyAsInt(i + h));
+        }
+        int from = Math.max(r, r == 0 ? t : 0);
+        for (int i = from; i < h - from; i += step) {
+            int n = Math.min(step, h - from - i);
+            g.fill(x, y + i, x + t, y + i + n, color.applyAsInt(i));
+            g.fill(x + w - t, y + i, x + w, y + i + n, color.applyAsInt(i + w));
+        }
+        for (int i = 0; i < r; i++) { // rogi: po jednym pasku w każdym rzędzie, z łagodnym brzegiem
+            double d = r - i - 0.5, out = r - Math.sqrt(r * (double) r - d * d), in = d >= r - t ? r : r - Math.sqrt((r - t) * (double) (r - t) - d * d);
+            int a = (int) Math.ceil(out), b = Math.max(a, (int) Math.floor(in));
+            for (int k = 0; k < 4; k++) {
+                int row = k < 2 ? y + i : y + h - 1 - i, c = color.applyAsInt((k % 2 == 0 ? a : w - a) + (k < 2 ? i : h - i));
+                span(x, w, k % 2 == 1, a, b, row, c);
+                if (a > out) span(x, w, k % 2 == 1, a - 1, a, row, alpha(c, a - out));
+                if (in > b && b < r) span(x, w, k % 2 == 1, b, b + 1, row, alpha(c, in - b));
+            }
+        }
+    }
+
+    private void span(int x, int w, boolean right, int a, int b, int y, int color) {
+        if (b > a) g.fill(right ? x + w - b : x + a, y, right ? x + w - a : x + b, y + 1, color);
+    }
+
+    /** Przedmiot jak w ekwipunku; „scale” 1 to 16 pikseli. */
+    void item(net.minecraft.world.item.ItemStack item, float x, float y, float scale) {
+        g.pose().pushMatrix();
+        g.pose().translate(x, y);
+        g.pose().scale(scale);
+        g.item(item, 0, 0);
+        g.pose().popMatrix();
+    }
+
     void frame(float x, float y, float w, float h, int color) {
         int t = Math.max(1, Math.round(gui / 2));
         rect(x - t, y - t, w + 2 * t, t, color);

@@ -20,7 +20,7 @@ import net.minecraft.world.phys.Vec3;
 /** Serduszka nad graczami i stworzeniami oraz liczby zadanych obrażeń. Pokazuje tylko to, co serwer przysyła każdemu graczowi. */
 public final class Health {
     private static final double FAR = 64;
-    private static final Identifier EMPTY = heart("container"), FULL = heart("full"), HALF = heart("half"), GOLD = heart("absorbing_full"), GOLD_HALF = heart("absorbing_half");
+    static final Identifier EMPTY = heart("container"), FULL = heart("full"), HALF = heart("half"), GOLD = heart("absorbing_full"), GOLD_HALF = heart("absorbing_half");
 
     /** Liczba, która wyskakuje przy trafionym stworzeniu. */
     public record Pop(Vec3 at, float amount, boolean heal, long since, float side) {}
