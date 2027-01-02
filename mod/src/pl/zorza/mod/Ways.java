@@ -154,6 +154,18 @@ public final class Ways {
         return s.length() > NAME ? s.substring(0, NAME) : s;
     }
 
+    /** Miejsce na ekranie dla punktu w świecie; null, gdy jest za plecami albo poza ekranem. */
+    static float[] project(Pen p, Vec3 at) {
+        var renderer = Minecraft.getInstance().gameRenderer;
+        var camera = renderer.mainCamera();
+        var forward = camera.forwardVector();
+        Vec3 to = at.subtract(camera.position());
+        if (to.x * forward.x() + to.y * forward.y() + to.z * forward.z() <= 0.1) return null;
+        Vec3 s = renderer.projectPointToScreen(at);
+        float x = (float) ((s.x + 1) / 2 * p.width), y = (float) ((1 - s.y) / 2 * p.height);
+        return x < -50 || y < -50 || x > p.width + 50 || y > p.height + 50 ? null : new float[]{x, y};
+    }
+
     /** Ikonka albo pierwsza litera nazwy, wyśrodkowana w (x, y). */
     static void symbol(Pen p, Way w, String icon, float x, float y, float size, int color) {
         if (!icon.isEmpty()) p.icon(icon, x - size * 0.65f, y - size * 0.65f, size * 1.3f, color);
@@ -167,19 +179,16 @@ public final class Ways {
         if (!a.on || LIST.isEmpty() || mc.player == null) return;
         String here = here();
         int far = a.opt("far").v, label = a.opt("label").v;
-        var camera = mc.gameRenderer.mainCamera();
-        var forward = camera.forwardVector();
         List<Way> order = new ArrayList<>(LIST);
         order.removeIf(w -> !w.on || !w.dimension.equals(here) || far > 0 && distance(w) > far);
         order.sort((c, d) -> Double.compare(distance(d), distance(c)));
         try (Pen p = new Pen(g)) {
             p.u = p.gui * a.opt("size").v / 100f;
             for (Way w : order) {
-                Vec3 at = new Vec3(w.x + 0.5, w.y + 1.3, w.z + 0.5), to = at.subtract(camera.position());
-                if (to.x * forward.x() + to.y * forward.y() + to.z * forward.z() <= 0.1) continue; // za plecami
-                Vec3 s = mc.gameRenderer.projectPointToScreen(at);
-                float x = (float) ((s.x + 1) / 2 * p.width), y = (float) ((1 - s.y) / 2 * p.height);
-                if (x < -50 || y < -50 || x > p.width + 50 || y > p.height + 50) continue;
+                Vec3 at = new Vec3(w.x + 0.5, w.y + 1.3, w.z + 0.5);
+                float[] s = project(p, at);
+                if (s == null) continue;
+                float x = s[0], y = s[1];
                 boolean aimed = Math.hypot(x - p.width / 2f, y - p.height / 2f) < 30 * p.gui;
                 float r = 8 * p.u;
                 p.round(x - r - p.u, y - r - p.u, 2 * (r + p.u), 2 * (r + p.u), r + p.u, 0x990A0D18);

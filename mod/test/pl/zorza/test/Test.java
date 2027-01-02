@@ -221,6 +221,19 @@ public final class Test implements ClientModInitializer {
         then(2, () -> { check("hitboxy", mc.debugEntries.isCurrentlyEnabled(DebugScreenEntries.ENTITY_HITBOXES)); check("dodatki widoczne przy hitboxach", Addon.shown()); shot("16-hitboxy"); mc.options.setCameraType(CameraType.FIRST_PERSON); mc.options.keyPlayerList.setDown(true); });
         then(4, () -> {});
         then(2, () -> { shot("17-dynia-deszcz"); mc.options.keyPlayerList.setDown(false); Addon.HITBOX.on = false; });
+        then(2, () -> {
+            Addon.PUMPKIN.on = false; Addon.DAMAGE.on = Addon.HEARTS.on = true;
+            mc.player.setYRot(-90); mc.player.setXRot(10);
+            cmd("item replace entity @s armor.head with air", "kill @e[type=!player]", "execute at @s run summon cow ~4 ~ ~ {NoAI:1b,Health:7f}", "execute at @s run summon iron_golem ~7 ~ ~2 {NoAI:1b}", "execute at @s run summon zombie ~5 ~ ~-3 {NoAI:1b,Health:13f}");
+        });
+        then(30, () -> cmd("damage @e[type=cow,limit=1,sort=nearest] 3 minecraft:player_attack by @p", "damage @e[type=zombie,limit=1,sort=nearest] 2 minecraft:generic"));
+        then(5, () -> {
+            check("liczby obrazen: " + pl.zorza.mod.Health.POPS.stream().map(a -> "" + a.amount()).toList(), pl.zorza.mod.Health.POPS.size() == 1 && pl.zorza.mod.Health.POPS.getFirst().amount() == 3);
+            shot("22-serca"); Addon.HEARTS.opt("style").v = 1;
+        });
+        then(4, () -> { shot("23-liczba"); Addon.HEARTS.opt("style").v = 2; });
+        then(4, () -> { shot("24-pasek"); Addon.DAMAGE.on = Addon.HEARTS.on = false; });
+        then(4, () -> cmd("execute at @s run summon cow ~4 ~ ~ {NoAI:1b}"));
         then(20, () -> { check("hitboxy wylaczone", !mc.debugEntries.isCurrentlyEnabled(DebugScreenEntries.ENTITY_HITBOXES)); mc.gameMode.attack(mc.player, mc.level.entitiesForRendering().iterator().next()); cmd("gamemode survival", "kill @s"); });
         then(10, () -> { check("waypoint po smierci", Ways.LIST.stream().anyMatch(w -> w.name.equals("Ostatnia śmierć"))); mc.player.respawn(); });
         then(5, () -> mc.getWindow().setWindowed(854, 480));

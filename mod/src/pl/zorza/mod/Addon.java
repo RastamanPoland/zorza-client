@@ -147,6 +147,18 @@ public abstract class Addon {
         Opt.color("color", "Color", "Kolor", "Color of the frame", "Kolor ramki", Look.COLORS[1]));
     public static final Addon HITBOX = new Hidden("hitbox", "Hitboxes", "Hitboxy", "Frames showing where a creature or player can be hit", "Ramki pokazujące, gdzie można trafić stworzenie lub gracza", false,
         Opt.color("color", "Color", "Kolor", "Color of the frames", "Kolor ramek", 0xFFFFFFFF));
+    public static final Addon DAMAGE = new Hidden("damage", "Damage numbers", "Liczby obrażeń", "Shows how much damage you dealt, right by the target", "Pokazuje, ile obrażeń zadajesz, tuż przy celu", false,
+        Opt.choice("who", "Whose hits", "Czyje ciosy", "Your hits include arrows", "Do Twoich ciosów liczą się też strzały", 0, "Only mine", "Tylko moje", "Everyone's", "Wszystkich"),
+        Opt.choice("unit", "Show in", "Podawaj w", "One heart is 2 points", "Jedno serce to 2 punkty", 0, "Points", "Punktach", "Hearts", "Sercach"),
+        Opt.toggle("heal", "Healing too", "Także leczenie", "Green numbers when someone gains health", "Zielone liczby, gdy ktoś odzyskuje zdrowie", false),
+        Opt.slider("size", "Size", "Wielkość", "Size of the numbers", "Wielkość liczb", 50, 300, 10, 120, "%"),
+        Opt.color("color", "Color", "Kolor", "Color of the numbers", "Kolor liczb", 0xFFFB7185));
+    public static final Addon HEARTS = new Hidden("hearts", "Hearts over heads", "Serduszka nad głowami", "Health of players and creatures you can see", "Zdrowie graczy i stworzeń, które widzisz", false,
+        Opt.choice("who", "Who", "Nad kim", "Over whose heads to show health", "Nad czyimi głowami pokazywać zdrowie", 0, "Everyone", "Wszystkimi", "Players", "Graczami", "Creatures", "Stworzeniami"),
+        Opt.choice("style", "Style", "Wygląd", "How the health looks", "Jak wygląda zdrowie", 0, "Hearts", "Serduszka", "Number", "Liczba", "Bar", "Pasek"),
+        Opt.toggle("hurt", "Only when hurt", "Tylko ranni", "Hides health that is full", "Chowa zdrowie, gdy jest pełne", false),
+        Opt.slider("size", "Size", "Wielkość", "Size over the heads", "Wielkość nad głowami", 50, 200, 10, 100, "%"),
+        Opt.slider("far", "Distance", "Zasięg", "From how far you see it", "Z jak daleka je widać", 8, 64, 4, 32, " m"));
     public static final Addon BRIGHT = new Hidden("bright", "Full brightness", "Pełna jasność", "You see well at night and in caves", "Widzisz dobrze w nocy i w jaskiniach", false,
         Opt.slider("power", "Strength", "Siła", "How much brighter", "Jak mocno rozjaśnia", 10, 100, 5, 100, "%"));
     public static final Addon TIME = new Hidden("time", "Own time of day", "Własna pora dnia", "Changes the sky only for you", "Zmienia niebo tylko u Ciebie", false,
@@ -164,7 +176,7 @@ public abstract class Addon {
     public static final Addon TABPING = new Hidden("tabping", "Ping in numbers", "Ping w liczbach", "The player list shows numbers instead of bars", "Lista graczy pokazuje liczby zamiast kresek", false);
     public static final Addon OWNNAME = new Hidden("ownname", "Own nickname", "Własny nick", "You see your own nickname in third person", "Widzisz swój nick w widoku zza postaci", false);
     public static final List<Addon> ALL = List.of(FPS, PING, CPS, COORDS, BIOME, KEYS, ARMOR, EFFECTS, CLOCK, SESSION, COMPASS, SPEED, DAY, COUNT, TARGET, LIGHT, DEATH, MEMORY, SERVER, COMBO, REACH, FOOD, ARROWS,
-        ZOOM, FREELOOK, WAYPOINTS, SPRINT, CROSSHAIR, OUTLINE, HITBOX, BRIGHT, TIME, RAIN, FIRE, PUMPKIN, SCORES, BOSS, TOASTS, CHATTIME, CHATCOPY, TABPING, OWNNAME);
+        ZOOM, FREELOOK, WAYPOINTS, SPRINT, CROSSHAIR, OUTLINE, HITBOX, DAMAGE, HEARTS, BRIGHT, TIME, RAIN, FIRE, PUMPKIN, SCORES, BOSS, TOASTS, CHATTIME, CHATCOPY, TABPING, OWNNAME);
 
     public final String id;
     /** Czy rysuje coś na ekranie gry (ma położenie). */

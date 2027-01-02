@@ -11,6 +11,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import pl.zorza.mod.Addon;
+import pl.zorza.mod.Health;
 import pl.zorza.mod.Ways;
 
 @Mixin(Hud.class)
@@ -19,6 +20,7 @@ abstract class HudMixin {
     private void zorza$draw(GuiGraphicsExtractor g, CallbackInfo ci) {
         if (!Addon.shown()) return;
         g.nextStratum();
+        Health.drawAll(g);
         Ways.drawAll(g);
         Addon.drawAll(g);
     }
