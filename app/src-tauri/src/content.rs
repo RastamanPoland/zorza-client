@@ -12,7 +12,7 @@ use crate::jar::{self, Problem};
 use crate::net::{download, download_all, get_json, post_json, Task};
 use crate::{profiles, root_dir};
 
-const MODRINTH: &str = "https://api.modrinth.com/v2";
+pub(crate) const MODRINTH: &str = "https://api.modrinth.com/v2";
 const CURSEFORGE: &str = "https://api.curseforge.com/v1";
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -185,11 +185,11 @@ fn s(v: &Value) -> String {
     }
 }
 
-fn arr(v: &Value) -> Vec<Value> {
+pub(crate) fn arr(v: &Value) -> Vec<Value> {
     v.as_array().cloned().unwrap_or_default()
 }
 
-async fn cf_send(client: &reqwest::Client, path: &str, body: Option<Value>) -> Result<Value, String> {
+pub(crate) async fn cf_send(client: &reqwest::Client, path: &str, body: Option<Value>) -> Result<Value, String> {
     let route = cf_route();
     let base = match &route {
         CfRoute::Proxy(url) => format!("{url}/v1"),
@@ -220,15 +220,15 @@ async fn cf_send(client: &reqwest::Client, path: &str, body: Option<Value>) -> R
     }
 }
 
-async fn cf_get(client: &reqwest::Client, path: &str) -> Result<Value, String> {
+pub(crate) async fn cf_get(client: &reqwest::Client, path: &str) -> Result<Value, String> {
     cf_send(client, path, None).await
 }
 
-async fn cf_post(client: &reqwest::Client, path: &str, body: Value) -> Result<Value, String> {
+pub(crate) async fn cf_post(client: &reqwest::Client, path: &str, body: Value) -> Result<Value, String> {
     cf_send(client, path, Some(body)).await
 }
 
-fn cf_sha1(f: &Value) -> Option<String> {
+pub(crate) fn cf_sha1(f: &Value) -> Option<String> {
     arr(&f["hashes"]).iter().find(|h| h["algo"].as_u64() == Some(1)).map(|h| s(&h["value"]))
 }
 
@@ -772,6 +772,11 @@ pub fn ingame_fits(game_version: &str, loader: &str) -> bool {
     loader == "fabric" && game_version.strip_prefix("26.4.").and_then(|n| n.parse::<u32>().ok()).is_some_and(|n| n >= 1)
 }
 
+/// Nasz mod z menu w grze, dodany przez launcher.
+pub fn is_ingame(game_dir: &Path, file: &str) -> bool {
+    file == INGAME_FILE && load_index(&mods_index(game_dir)).get(INGAME_FILE).is_some_and(|i| i["source"] == "zorza")
+}
+
 pub fn ingame_installed(game_dir: &Path) -> bool {
     mod_paths(game_dir, INGAME_FILE).is_ok_and(|(_, on, off)| on.exists() || off.exists())
 }
@@ -1101,6 +1106,7 @@ async fn apply_in(
         files.push(name);
     }
     download_all(client, tasks, 6, |_, _| {}).await?;
+    crate::guard::remember(plan.iter().filter_map(|p| p.sha1.clone()));
     let mut infos = Vec::new();
     for (p, name) in plan.iter().zip(&files) {
         let file = std::fs::File::open(staging.join(name)).map_err(|e| e.to_string())?;
@@ -1382,8 +1388,10 @@ pub async fn install_modpack_file(path: &Path, game_dir: &Path, rep: &dyn Report
         tasks.push(Task { url, dest: game_dir.join(folder).join(&name), sha1: cf_sha1(f), size: f["fileLength"].as_u64() });
     }
     let count = tasks.len();
+    let sums: Vec<String> = tasks.iter().filter_map(|t| t.sha1.clone()).collect();
     rep.status(&tr!("Downloading {count} modpack files…", "Pobieram {count} plików modpacka…"));
     download_all(&client, tasks, 12, |d, t| rep.progress(d, t)).await?;
+    crate::guard::remember(sums);
     let overrides = m["overrides"].as_str().filter(|x| !x.is_empty()).unwrap_or("overrides").to_string();
     extract_overrides(&mut zip, &overrides, game_dir)?;
     Ok(ModpackInfo {

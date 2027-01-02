@@ -3,17 +3,19 @@
     "version": "0.11.4",
     "date": "2027-01-02",
     "en": [
-      "New in-game menu under Right Shift (Minecraft 26.4.1 with Fabric) with 41 add-ons: FPS, keys, armor, server logo, waypoints, freelook, zoom, hitboxes, your own crosshair and more. Add it with the “In-game menu” button in a profile",
+      "New in-game menu under Right Shift (Minecraft 26.4.1 with Fabric) with 42 add-ons: FPS, keys, armor, server logo, waypoints with icons, copying from chat, freelook, zoom, hitboxes, your own crosshair and more. Add it with the “In-game menu” button in a profile",
       "Every add-on has a description, its own shortcut key, any color (also by hex code), and can be placed on screen with snapping and undo",
       "New Minecraft main menu with the northern lights (part of the in-game menu, can be turned off)",
+      "Before the game starts, the launcher warns you about mods that are not on Modrinth or CurseForge, or that look like they steal accounts",
       "Safer: the saved sign-in is encrypted on Windows, modpacks may download files only from known sites, and the game log no longer shows your session token",
       "“Speed up the game” also adds Mod Menu (Fabric and Quilt), so you can see your mods in the game menu",
       "The game opens in a larger window, and the launcher has a dark title bar and nicer questions before removing things"
     ],
     "pl": [
-      "Nowe menu w grze pod prawym Shiftem (Minecraft 26.4.1 z Fabric) z 41 dodatkami: FPS, klawisze, zbroja, logo serwera, waypointy, freelook, przybliżenie, hitboxy, własny celownik i inne. Dodasz je przyciskiem „Menu w grze” w profilu",
+      "Nowe menu w grze pod prawym Shiftem (Minecraft 26.4.1 z Fabric) z 42 dodatkami: FPS, klawisze, zbroja, logo serwera, waypointy z ikonkami, kopiowanie z czatu, freelook, przybliżenie, hitboxy, własny celownik i inne. Dodasz je przyciskiem „Menu w grze” w profilu",
       "Każdy dodatek ma opis, własny skrót klawiszowy, dowolny kolor (także kod hex) i daje się ułożyć na ekranie z wyrównywaniem i cofaniem",
       "Nowe menu główne Minecrafta z zorzą (razem z menu w grze, można je wyłączyć)",
+      "Przed startem gry launcher ostrzega o modach, których nie ma na Modrinth ani CurseForge albo które wyglądają na kradnące konta",
       "Bezpieczniej: zapisane logowanie jest na Windowsie zaszyfrowane, modpacki pobierają pliki tylko ze znanych stron, a log gry nie pokazuje tokenu sesji",
       "„Przyspiesz grę” dodaje też Mod Menu (Fabric i Quilt), żeby w menu gry było widać listę modów",
       "Gra otwiera się w większym oknie, a launcher ma ciemny pasek okna i ładniejsze pytania przed usuwaniem"

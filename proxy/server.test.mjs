@@ -43,9 +43,10 @@ test("listy ID przechodzą, śmieci nie", async (t) => {
   assert.equal((await post("/v1/mods/files", '{"fileIds":[1,2],"x":1}')).status, 200);
   assert.equal(seen[0].body, '{"fileIds":[1,2]}');
   assert.equal((await post("/v1/mods", '{"modIds":["a"]}')).status, 400);
+  assert.equal((await post("/v1/fingerprints", '{"fingerprints":[3608199863]}')).status, 200);
   assert.equal((await post("/v1/mods", "nie json")).status, 400);
   assert.equal((await post("/v1/mods", "x".repeat(70_000))).status, 413);
-  assert.equal(seen.length, 1);
+  assert.equal(seen.length, 2);
 });
 
 test("inne adresy i metody są blokowane", async (t) => {

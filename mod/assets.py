@@ -1,5 +1,5 @@
 # Przygotowuje czcionkę i ikony moda. Uruchamiane ręcznie, wynik jest w mod/res.
-# Użycie: python mod/assets.py <folder z Inter-Medium.ttf i Inter-Bold.ttf>   (wymaga fontTools i Pillow)
+# Użycie: python mod/assets.py [folder z Inter-Medium.ttf i Inter-Bold.ttf]   (wymaga fontTools i Pillow; bez folderu robi same ikony)
 import json, math, os, sys
 from fontTools import subset
 from fontTools.ttLib import TTFont
@@ -9,7 +9,7 @@ root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "res", "assets",
 for d in ("font", "textures"): os.makedirs(os.path.join(root, d), exist_ok=True)
 SIZES = [*range(9, 31), 32, 34, 36, 40, 44, 48, 56, 64, 80, 96, 128, 160]  # takie same jak w Pen.java
 chars = [*range(0x20, 0x7F), *range(0xA0, 0x180), 0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x201E, 0x2022, 0x2026, 0x2190, 0x2192, 0x2605]
-for key, name in (("r", "Medium"), ("b", "Bold")):
+for key, name in (("r", "Medium"), ("b", "Bold")) if len(sys.argv) > 1 else ():
     f = TTFont(os.path.join(sys.argv[1], f"Inter-{name}.ttf"))
     print(name, [str(f["name"].getName(i, 3, 1)) for i in (0, 5, 13)])
     o = subset.Options(); o.layout_features = []; o.hinting = False; o.name_IDs = [0, 13, 14]
@@ -73,9 +73,23 @@ icon("rain", lambda l, r, b, o, d, q: (r(17, 18, 9, 100, 290), r(29, 16, 10, 200
 icon("pumpkin", lambda l, r, b, o, d, q: (d.ellipse(q(5, 13, 43, 42), None, 255, W), l(24, 13, 24, 6, 29, 5), l(14, 24, 19, 24), l(29, 24, 34, 24), l(15, 32, 21, 35, 27, 35, 33, 32)))
 icon("boss", lambda l, r, b, o, d, q: (b(4, 28, 44, 38, 4), l(10, 33, 26, 33), l(12, 20, 9, 9, 18, 14, 24, 7, 30, 14, 39, 9, 36, 20, 12, 20)))
 icon("chattime", lambda l, r, b, o, d, q: (l(8, 8, 40, 8, 40, 34, 22, 34, 13, 42, 13, 34, 8, 34, 8, 8), l(24, 14, 24, 21, 30, 24)))
+icon("chatcopy", lambda l, r, b, o, d, q: (b(16, 6, 41, 31, 4), l(10, 17, 7, 17, 7, 41, 31, 41, 31, 38), l(23, 14, 34, 14), l(23, 22, 31, 22)))
 icon("tabping", lambda l, r, b, o, d, q: (l(6, 12, 24, 12), l(6, 24, 24, 24), l(6, 36, 24, 36), l(32, 38, 32, 30), l(41, 38, 41, 14)))
 icon("ownname", lambda l, r, b, o, d, q: (b(6, 6, 42, 18, 4), l(14, 12, 34, 12), r(24, 28, 5), r(24, 45, 12, 190, 350)))
 icon("toasts", lambda l, r, b, o, d, q: (l(11, 34, 37, 34, 33, 28, 33, 18), r(24, 18, 9, 180, 360), l(15, 18, 15, 28, 11, 34), l(21, 41, 27, 41), l(5, 43, 43, 5)))
+# ikonki waypointów (czaszka, ogień i jedzenie są wspólne z dodatkami)
+icon("w_home", lambda l, r, b, o, d, q: (l(5, 24, 24, 7, 43, 24), l(11, 20, 11, 41, 37, 41, 37, 20), l(20, 41, 20, 29, 28, 29, 28, 41)))
+icon("w_star", lambda l, r, b, o, d, q: d.polygon(q(*[v for i in range(10) for v in (24 + (20 if i % 2 == 0 else 8.5) * math.sin(i * math.pi / 5), 25 - (20 if i % 2 == 0 else 8.5) * math.cos(i * math.pi / 5))]), 255))
+icon("w_heart", lambda l, r, b, o, d, q: (d.ellipse(q(5, 8, 25, 28), 255), d.ellipse(q(23, 8, 43, 28), 255), d.polygon(q(7.5, 24, 40.5, 24, 24, 42), 255), d.rectangle(q(17, 17, 31, 25), 255)))
+icon("w_flag", lambda l, r, b, o, d, q: (l(11, 5, 11, 43), d.polygon(q(11, 6, 41, 15, 11, 26), 255)))
+icon("w_pick", lambda l, r, b, o, d, q: (l(9, 41, 31, 17), l(14, 8, 25, 9, 34, 14, 39, 23, 40, 34)))
+icon("w_sword", lambda l, r, b, o, d, q: (l(41, 7, 18, 30, w=6 * K), l(10, 26, 22, 38), l(15, 33, 7, 41)))
+icon("w_chest", lambda l, r, b, o, d, q: (b(6, 10, 42, 40, 4), l(6, 23, 42, 23), d.rectangle(q(20, 19, 28, 29), 255)))
+icon("w_gem", lambda l, r, b, o, d, q: (l(14, 8, 34, 8, 43, 19, 24, 42, 5, 19, 14, 8), l(5, 19, 43, 19), l(17, 19, 24, 42, 31, 19)))
+icon("w_portal", lambda l, r, b, o, d, q: (b(9, 4, 39, 44, 2), d.ellipse(q(18, 13, 30, 35), None, 255, W)))
+icon("w_bed", lambda l, r, b, o, d, q: (l(5, 11, 5, 39), l(5, 32, 43, 32, 43, 39), l(18, 22, 37, 22, 43, 27, 43, 32), o(12, 24, 4)))
+icon("w_tree", lambda l, r, b, o, d, q: (d.polygon(q(24, 4, 38, 21, 10, 21), 255), d.polygon(q(24, 13, 42, 35, 6, 35), 255), l(24, 35, 24, 43)))
+icon("w_cave", lambda l, r, b, o, d, q: (l(4, 40, 16, 14, 23, 22, 30, 8, 44, 40, 4, 40), d.pieslice(q(17, 28, 33, 52), 180, 360, 255)))
 icon("search", lambda l, r, b, o, d, q: (r(20, 20, 13), l(30, 30, 41, 41)))
 icon("trash", lambda l, r, b, o, d, q: (l(8, 13, 40, 13), l(18, 13, 18, 7, 30, 7, 30, 13), l(12, 13, 15, 42, 33, 42, 36, 13), l(21, 21, 21, 34), l(27, 21, 27, 34)))
 icon("edit", lambda l, r, b, o, d, q: l(9, 39, 11, 29, 32, 8, 40, 16, 19, 37, 9, 39))

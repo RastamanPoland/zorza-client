@@ -25,6 +25,7 @@ futures = "0.3"
 toml = "1"
 base64 = "0.22"
 sha1 = "0.10"
+memchr = "2"
 md-5 = "0.10"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
@@ -33,6 +34,10 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphic
 
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }
+
+# bez tego sprawdzanie modow w wersji programistycznej trwaloby kilka razy dluzej
+[profile.dev.package."*"]
+opt-level = 2
 
 [profile.release]
 codegen-units = 1

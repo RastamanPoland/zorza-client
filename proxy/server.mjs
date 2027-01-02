@@ -92,7 +92,7 @@ export function createProxy({ key, api = "https://api.curseforge.com", cdnUrl = 
       if (/^\/v1\/mods\/\d{1,12}(\/description)?$/.test(p)) return [p, { headers }];
       if (/^\/v1\/mods\/\d{1,12}\/files$/.test(p)) return [`${p}?${pick(url, FILES_PARAMS)}`, { headers }];
     } else if (req.method === "POST") {
-      const field = { "/v1/mods": "modIds", "/v1/mods/files": "fileIds" }[p];
+      const field = { "/v1/mods": "modIds", "/v1/mods/files": "fileIds", "/v1/fingerprints": "fingerprints" }[p];
       if (field) return [p, { method: "POST", body: await readIds(req, field), headers: { ...headers, "content-type": "application/json" } }];
     }
     throw new HttpError(404, "Not found");

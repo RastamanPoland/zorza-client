@@ -159,10 +159,12 @@ public abstract class Addon {
     public static final Addon BOSS = new Hidden("boss", "Hide boss bar", "Ukryj pasek bossa", "Hides the bars at the top of the screen", "Chowa paski u góry ekranu", false);
     public static final Addon TOASTS = new Hidden("toasts", "Hide pop-ups", "Bez powiadomień", "Hides recipe and advancement pop-ups in the corner", "Chowa okienka przepisów i osiągnięć w rogu", false);
     public static final Addon CHATTIME = new Hidden("chattime", "Time in chat", "Godzina na czacie", "Adds the time before every message", "Dodaje godzinę przed każdą wiadomością", false);
+    public static final Addon CHATCOPY = new Hidden("chatcopy", "Copy from chat", "Kopiowanie z czatu", "With the chat open, click a message to copy it. Ctrl + click adds the next one", "Przy otwartym czacie kliknij wiadomość, żeby ją skopiować. Ctrl + klik dokłada kolejną", true,
+        Opt.choice("button", "Mouse button", "Przycisk myszy", "Links in messages still open with the left button", "Linki w wiadomościach nadal otwiera lewy przycisk", 0, "Left or right", "Lewy lub prawy", "Right", "Prawy", "Left", "Lewy"));
     public static final Addon TABPING = new Hidden("tabping", "Ping in numbers", "Ping w liczbach", "The player list shows numbers instead of bars", "Lista graczy pokazuje liczby zamiast kresek", false);
     public static final Addon OWNNAME = new Hidden("ownname", "Own nickname", "Własny nick", "You see your own nickname in third person", "Widzisz swój nick w widoku zza postaci", false);
     public static final List<Addon> ALL = List.of(FPS, PING, CPS, COORDS, BIOME, KEYS, ARMOR, EFFECTS, CLOCK, SESSION, COMPASS, SPEED, DAY, COUNT, TARGET, LIGHT, DEATH, MEMORY, SERVER, COMBO, REACH, FOOD, ARROWS,
-        ZOOM, FREELOOK, WAYPOINTS, SPRINT, CROSSHAIR, OUTLINE, HITBOX, BRIGHT, TIME, RAIN, FIRE, PUMPKIN, SCORES, BOSS, TOASTS, CHATTIME, TABPING, OWNNAME);
+        ZOOM, FREELOOK, WAYPOINTS, SPRINT, CROSSHAIR, OUTLINE, HITBOX, BRIGHT, TIME, RAIN, FIRE, PUMPKIN, SCORES, BOSS, TOASTS, CHATTIME, CHATCOPY, TABPING, OWNNAME);
 
     public final String id;
     /** Czy rysuje coś na ekranie gry (ma położenie). */
@@ -183,7 +185,7 @@ public abstract class Addon {
         this.y = startY = y;
         this.opts.addAll(List.of(opts));
         if (visible) this.opts.addAll(List.of(
-            Opt.slider("size", "Size", "Rozmiar", "Size of the whole add-on", "Wielkość całego dodatku", 50, 200, 5, 100, "%"),
+            Opt.slider("size", "Size", "Rozmiar", "Size of the whole add-on", "Wielkość całego dodatku", 50, 300, 5, 100, "%"),
             Opt.slider("clear", "Background transparency", "Przezroczystość tła", "100 removes the background", "100 całkiem usuwa tło", 0, 100, 5, 40, "%"),
             Opt.slider("corner", "Rounded corners", "Zaokrąglenie rogów", "0 gives square corners", "0 daje kwadratowe rogi", 0, 10, 1, 5, ""),
             Opt.color("color", "Text color", "Kolor tekstu", "Color of letters and numbers", "Kolor liter i cyfr", Look.COLORS[0]),
@@ -328,25 +330,37 @@ public abstract class Addon {
 
     /** Pasek ze stronami świata, który przesuwa się razem z obrotem gracza. */
     private static final class Compass extends Addon {
-        Compass() { super("compass", true, false, 0.5, 0.012); }
+        Compass() {
+            super("compass", true, false, 0.5, 0.012,
+                Opt.toggle("angle", "Exact angle", "Dokładny kąt", "Shows the direction in degrees; north is 0°", "Pokazuje kierunek w stopniach; północ to 0°", true),
+                Opt.choice("marks", "Marks on the strip", "Podziałka", "What is shown between the main directions", "Co widać między głównymi stronami świata", 1,
+                    "Degrees and lines", "Stopnie i kreski", "Degrees", "Stopnie", "Directions", "Kierunki pośrednie", "Lines", "Kreski"),
+                Opt.slider("length", "Length", "Długość", "Length of the strip", "Długość paska", 80, 300, 10, 160, ""));
+        }
         String name() { return t("Compass", "Kompas"); }
-        String about() { return t("Strip with the directions of the world", "Pasek ze stronami świata"); }
-        float width(Pen p) { return 150 * p.u; }
-        float height(Pen p) { return 20 * p.u; }
+        String about() { return t("Directions of the world and the angle in degrees", "Strony świata i kąt w stopniach"); }
+        float width(Pen p) { return opt("length").v * p.u; }
+        float height(Pen p) { return (opt("angle").on() ? 32 : 20) * p.u; }
         void paint(Pen p, float x, float y) {
             float w = width(p), mid = x + w / 2;
             p.round(x, y, w, height(p), corner(p), back());
             double yaw = mc().player == null ? 180 : mc().player.getYRot();
-            String[] names = {t("S", "Pd"), t("W", "Zach"), t("N", "Pn"), t("E", "Wsch")};
+            String[] names = {t("S", "Pd"), t("SW", "Pd-Z"), t("W", "Zach"), t("NW", "Pn-Z"), t("N", "Pn"), t("NE", "Pn-W"), t("E", "Wsch"), t("SE", "Pd-W")};
+            int marks = opt("marks").v;
+            double range = opt("length").v / 2.0; // jeden stopień to zawsze tyle samo miejsca
             for (int a = 0; a < 360; a += 15) {
                 double off = ((a - yaw) % 360 + 540) % 360 - 180;
-                if (Math.abs(off) > 70) continue;
-                float at = mid + (float) (off / 75 * w / 2);
-                double light = Math.min(1, (74 - Math.abs(off)) / 25);
-                if (a % 90 == 0) p.center(names[a / 90], at, y + 10 * p.u, 9, true, Pen.alpha(a == 180 ? Look.accent() : text(), light));
-                else p.rect(at - p.u / 2, y + (a % 45 == 0 ? 7 : 8.5f) * p.u, p.u, (a % 45 == 0 ? 6 : 3) * p.u, Pen.alpha(soft(), light));
+                if (Math.abs(off) > range - 5) continue;
+                float at = mid + (float) (off / range * w / 2);
+                double light = Math.min(1, (range - 1 - Math.abs(off)) / 25);
+                int soft = Pen.alpha(text(), 0.62 * light);
+                if (a % 90 == 0) p.center(names[a / 45], at, y + 11 * p.u, 9, true, Pen.alpha(a == 180 ? Look.accent() : text(), light));
+                else if (marks == 2 && a % 45 == 0) p.center(names[a / 45], at, y + 11 * p.u, 7, false, soft);
+                else if (marks < 2 && a % 45 == 0) p.center("" + (a + 180) % 360, at, y + 11 * p.u, 7, false, soft);
+                else if (marks != 1) p.rect(at - p.u / 2, y + (a % 45 == 0 ? 8 : 9.5f) * p.u, p.u, (a % 45 == 0 ? 6 : 3) * p.u, soft);
             }
             p.rect(mid - p.u / 2, y + p.u, p.u, 3 * p.u, Look.accent());
+            if (opt("angle").on()) p.center(Math.floorMod(Math.round(yaw + 180), 360) + "°", mid, y + 24.5f * p.u, 9, true, text());
         }
     }
 

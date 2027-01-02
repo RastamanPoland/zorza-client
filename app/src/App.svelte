@@ -351,6 +351,52 @@
   }
 
   // ------------------------------------------------------------------- gra
+  const SIGNS = {
+    login: () => t("looks for the launcher's saved sign-in", "szuka zapisanego logowania launchera"),
+    decrypt: () => t("uses the Windows function that decrypts passwords", "używa funkcji Windows do odszyfrowywania haseł"),
+    browser: () => t("looks for passwords saved in browsers or Discord", "szuka haseł zapisanych w przeglądarce lub na Discordzie"),
+    webhook: () => t("can send messages to a Discord channel", "potrafi wysyłać wiadomości na kanał Discorda"),
+    session: () => t("reads the token of your game session", "odczytuje token Twojej sesji gry"),
+    runs: () => t("can start other programs", "potrafi uruchamiać inne programy"),
+    downloads: () => t("can download and run more code", "potrafi pobrać i uruchomić dodatkowy kod"),
+    program: () => t("has a Windows program inside", "ma w środku program dla Windows"),
+    unreadable: () => t("could not be looked through", "nie dało się go przejrzeć"),
+  };
+
+  /** Ostrzega o nieznanych i podejrzanych modach. false = gracz zrezygnował z uruchomienia. */
+  async function checkMods(pid) {
+    setStatus(t("Checking mods…", "Sprawdzam mody…"));
+    let found;
+    try {
+      found = await invoke("guard_mods", { pid });
+    } catch (e) {
+      return ask({ title: t("Could not check the mods", "Nie udało się sprawdzić modów"), text: String(e), yes: t("Play anyway", "Graj mimo to"), danger: true, icon: "alert" });
+    }
+    const list = found?.suspects ?? [];
+    if (!list.length) return true;
+    const serious = list.some((x) => x.signs.some((s) => ["login", "decrypt", "browser"].includes(s)));
+    const answer = await ask({
+      title: serious ? t("A mod may steal your account", "Któryś mod może ukraść Twoje konto") : t("Mods from an unknown source", "Mody z nieznanego źródła"),
+      text: (serious
+        ? t("Do not start the game with these files unless you are sure what they are.", "Nie uruchamiaj gry z tymi plikami, jeśli nie masz pewności, czym są.")
+        : found.offline.length ? t("The launcher could not confirm where these files come from.", "Nie udało się potwierdzić, skąd pochodzą te pliki.")
+        : t("These files are not on Modrinth or CurseForge. Play with them only if you trust the place they came from.", "Tych plików nie ma na Modrinth ani CurseForge. Graj z nimi tylko wtedy, gdy ufasz miejscu, z którego pochodzą."))
+        + (found.offline.length ? " " + t(`Could not connect to: ${found.offline.join(", ")}, so a good mod may be listed here too.`, `Brak połączenia z: ${found.offline.join(", ")}, więc na liście może być też dobry mod.`) : ""),
+      list: list.map((x) => ({
+        name: x.file,
+        bad: x.signs.some((s) => ["login", "decrypt", "browser"].includes(s)),
+        notes: [...(x.unknown ? [found.offline.length ? t("source not confirmed", "źródło niepotwierdzone") : t("not on Modrinth or CurseForge", "nie ma go na Modrinth ani CurseForge")] : []), ...x.signs.map((s) => SIGNS[s]?.() ?? s)],
+      })),
+      other: t("Play without them", "Graj bez nich"),
+      yes: t("I trust them, play", "Ufam im, graj"),
+      danger: true,
+      icon: "alert",
+    });
+    if (answer === "other") await invoke("guard_disable", { pid, files: list.map((x) => x.file) });
+    else if (answer) await invoke("guard_trust", { sums: list.map((x) => x.sha1) });
+    return !!answer;
+  }
+
   async function play(pid = data.selected) {
     if (busy) return setStatus(t("The game is already running or starting.", "Gra już działa albo właśnie się uruchamia."), true);
     if (!account) {
@@ -360,6 +406,10 @@
     busyPid = pid;
     progress = 0;
     try {
+      if (!(await checkMods(pid))) {
+        busyPid = null;
+        return setStatus(t("The game was not started", "Gra nie została uruchomiona"));
+      }
       await invoke("launch", { pid });
     } catch (e) {
       busyPid = null;
@@ -768,14 +818,20 @@
   {@const q = asking}
   <dialog class="ask" aria-labelledby="ask-title" use:openModal oncancel={(e) => { e.preventDefault(); q.done(false); }}>
     <div class="ask-head">
-      <span class="ask-icon" class:bad={q.danger}><Icon name={q.danger ? "trash" : "box"} size={20} /></span>
+      <span class="ask-icon" class:bad={q.danger}><Icon name={q.icon ?? (q.danger ? "trash" : "box")} size={20} /></span>
       <h2 id="ask-title">{q.title}</h2>
     </div>
     <p>{q.text}</p>
+    {#if q.list}
+      <ul class="ask-list">
+        {#each q.list as x}<li class:bad={x.bad}><b>{x.name}</b>{#each x.notes as n}<span>{n}</span>{/each}</li>{/each}
+      </ul>
+    {/if}
     <div class="row end">
       {#if q.yes}
         <button onclick={() => q.done(false)}>{t("Cancel", "Anuluj")}</button>
         <button class="ask-yes" onclick={() => q.done(true)}>{q.yes}</button>
+        {#if q.other}<button class="primary" onclick={() => q.done("other")}>{q.other}</button>{/if}
       {:else}
         <button class="primary" onclick={() => q.done(true)}>{t("Got it", "Rozumiem")}</button>
       {/if}
@@ -1597,6 +1653,10 @@
   .ask-icon { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; color: var(--green); background: rgba(61, 220, 151, 0.14); }
   .ask-icon.bad { color: var(--red); background: rgba(255, 92, 122, 0.14); }
   .ask p { margin: 14px 0 20px; max-height: 45vh; overflow: auto; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: #b9bdd3; user-select: text; }
+  .ask-list { list-style: none; margin: 0 0 20px; padding: 0; max-height: 38vh; overflow: auto; display: grid; gap: 8px; }
+  .ask-list li { padding: 10px 12px; border-radius: 10px; background: rgba(255, 255, 255, 0.05); border-left: 3px solid #facc15; overflow-wrap: anywhere; }
+  .ask-list li.bad { border-left-color: var(--red); }
+  .ask-list span { display: block; margin-top: 3px; font-size: 13px; color: #b9bdd3; }
   .ask-yes { background: #d93a5b; border-color: #d93a5b; color: #fff; font-weight: 700; }
   .ask-yes:hover { background: #e84c6c; }
   .overlay { position: fixed; inset: 0; background: rgba(3, 4, 10, 0.66); backdrop-filter: blur(6px); display: grid; place-items: center; z-index: 40; }

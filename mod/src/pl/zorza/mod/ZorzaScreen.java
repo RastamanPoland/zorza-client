@@ -1,6 +1,7 @@
 package pl.zorza.mod;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.platform.cursor.CursorTypes;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
@@ -46,6 +47,8 @@ public final class ZorzaScreen extends Screen {
             this.change = change;
         }
     }
+    /** Chwycony róg dodatku: strona, punkt, który ma stać w miejscu, oraz wymiary z chwili chwycenia. */
+    private record Grip(Addon a, int sx, int sy, float x, float y, float w, float h, int size, double offX, double offY) {}
     private record Place(Addon addon, double x, double y, int size) {}
 
     private static final float SIDE = 132;
@@ -54,6 +57,7 @@ public final class ZorzaScreen extends Screen {
     private Ways.Way way;
     private String search = "";
     private Field field;
+    private boolean typing;
     private final List<Spot> spots = new ArrayList<>();
     private Spot dragging;
     private double mx, my;
@@ -70,6 +74,8 @@ public final class ZorzaScreen extends Screen {
     private Ways.Way deleting;
     /** Układanie. */
     private Addon moved, chosen;
+    private Grip resizing;
+    private float[] bar = new float[4], card = new float[4];
     private double grabX, grabY;
     private float guideX = -1, guideY = -1;
     private final ArrayDeque<List<Place>> undo = new ArrayDeque<>();
@@ -113,6 +119,14 @@ public final class ZorzaScreen extends Screen {
         } finally {
             Addon.sample = false;
         }
+        typing(field != null);
+    }
+
+    /** System wysyła litery (też polskie i z innych alfabetów) tylko wtedy, gdy ktoś poprosi o pisanie. */
+    private void typing(boolean on) {
+        if (typing == on) return;
+        typing = on;
+        minecraft.onTextInputFocusChange(this, on);
     }
 
     // ------------------------------------------------------------ klocki (współrzędne w jednostkach menu)
@@ -161,6 +175,7 @@ public final class ZorzaScreen extends Screen {
         while (s.length() > 1 && p.width(s, 10, false) > room) s = s.substring(1); // widać koniec, czyli miejsce pisania
         if (focus && field.all && !s.isEmpty()) p.rect(sx(at) - k, sy(y + 4), p.width(s, 10, false) + 2 * k, 14 * k, Pen.alpha(Look.accent(), 0.4));
         p.text(s.isEmpty() && !focus ? hint : s, sx(at), sy(y + 11), 10, false, s.isEmpty() && !focus ? Look.MUTED : Look.TEXT);
+        if (focus) minecraft.textInputManager().setTextInputArea(Math.round(sx(x) / p.gui), Math.round(sy(y) / p.gui), Math.round(sx(x + w) / p.gui), Math.round(sy(y + 22) / p.gui));
         if (focus && System.nanoTime() / 500_000_000L % 2 == 0) p.rect(sx(at) + p.width(s, 10, false) + k, sy(y + 5), Math.max(1, k * 0.8f), 12 * k, Look.accent());
         spot(id, x, y, w, 22, () -> {
             field = new Field(id, value, max, allowed, change);
@@ -213,6 +228,7 @@ public final class ZorzaScreen extends Screen {
         listening = false;
         picking = null;
         chosen = moved = null;
+        resizing = null;
         guideX = guideY = -1;
         if (to == Page.PLACING) undo.clear();
     }
@@ -528,7 +544,7 @@ public final class ZorzaScreen extends Screen {
             boolean over = over(left, y, room, 42);
             box(p, left, y, room, 42, 9, over ? 0x1CFFFFFF : 0x0FFFFFFF);
             box(p, left + 10, y + 10, 22, 22, 11, a.on ? a.color : Pen.alpha(a.color, 0.35));
-            if (!a.name.isEmpty()) p.center(a.name.substring(0, a.name.offsetByCodePoints(0, 1)).toUpperCase(Locale.ROOT), sx(left + 21), sy(y + 21), 11, true, Pen.on(a.color));
+            Ways.symbol(p, a, a.icon, sx(left + 21), sy(y + 21), 11 * k, Pen.on(a.color));
             p.text(p.cut(a.name, 11, true, (room - 180) * k), sx(left + 42), sy(y + 15), 11, true, a.on ? Look.TEXT : Look.MUTED);
             String info = a.x + "  " + a.y + "  " + a.z + "   " + Ways.dimension(a.dimension) + (a.dimension.equals(here) ? "   " + Math.round(Ways.distance(a)) + " m" : "");
             p.text(p.cut(info, 9, false, (room - 180) * k), sx(left + 42), sy(y + 30), 9, false, Look.MUTED);
@@ -575,6 +591,7 @@ public final class ZorzaScreen extends Screen {
         row(p, left, y, room, t("Color", "Kolor"), t("Color of the marker", "Kolor znacznika"), 100);
         colorButton(p, "way:color", left + room - 102, y + 8, a.color, t("Color", "Kolor"), c -> a.color = c);
         y += ROW;
+        y += icons(p, a, left, y, room);
         row(p, left, y, room, t("Visible", "Widoczny"), t("Shows the marker in the world", "Pokazuje znacznik w świecie"), 30);
         toggle(p, left + room - 36, y + 12, a.on);
         spot("way:on", left, y, room, ROW - 5, () -> a.on = !a.on);
@@ -583,6 +600,26 @@ public final class ZorzaScreen extends Screen {
         button(p, "way:copy", left, y + 6, 150, 24, null, t("Copy coordinates", "Kopiuj współrzędne"), 0, () -> minecraft.keyboardHandler.setClipboard(a.x + " " + a.y + " " + a.z));
         button(p, "way:delete", left + room - 130, y + 6, 130, 24, "trash", sure ? t("Sure?", "Na pewno?") : t("Delete", "Usuń"), sure ? Look.DANGER : 0, () -> delete(a));
         end(p, 52, y + 36);
+    }
+
+    /** Ikonki do wyboru; w wąskim oknie przechodzą do następnego rzędu. Zwraca zajętą wysokość. */
+    private float icons(Pen p, Ways.Way a, float left, float y, float room) {
+        int columns = Math.max(1, (int) ((room - 16) / 33)), rows = (Ways.ICONS.size() + columns - 1) / columns;
+        float high = 34 + rows * 33;
+        box(p, left, y, room, high, 9, 0x0FFFFFFF);
+        p.text(t("Icon", "Ikonka"), sx(left + 12), sy(y + 16), 10.5f, true, Look.TEXT);
+        for (int i = 0; i < Ways.ICONS.size(); i++) {
+            String icon = Ways.ICONS.get(i);
+            float x = left + 10 + i % columns * 33, top = y + 28 + i / columns * 33;
+            boolean on = a.icon.equals(icon), over = over(x, top, 28, 28);
+            box(p, x, top, 28, 28, 8, on ? a.color : over ? 0x40FFFFFF : 0x1AFFFFFF);
+            Ways.symbol(p, a, icon, sx(x + 14), sy(top + 14), 12 * k, on ? Pen.on(a.color) : Look.TEXT);
+            spot("way:icon:" + icon, x, top, 28, 28, () -> {
+                a.icon = icon;
+                Ways.save();
+            });
+        }
+        return high + 5;
     }
 
     private void number(Pen p, String id, float x, float y, int value, IntConsumer set) {
@@ -659,53 +696,143 @@ public final class ZorzaScreen extends Screen {
         return best;
     }
 
+    /** Łapie róg dodatku: {lewy czy prawy, górny czy dolny} jako -1 albo 1. Wybrany dodatek ma pierwszeństwo. */
+    private Grip grip(Pen p) {
+        List<Addon> order = new ArrayList<>(Addon.ALL.reversed());
+        if (chosen != null) order.addFirst(chosen);
+        float near = 5 * p.gui;
+        for (Addon a : order) {
+            if (!a.visible || !a.on) continue;
+            float x = a.left(p), y = a.top(p), aw = a.width(p), ah = a.height(p);
+            if (aw <= 0 || ah <= 0) continue;
+            for (int sx = -1; sx <= 1; sx += 2)
+                for (int sy = -1; sy <= 1; sy += 2) {
+                    double dx = (mx - (sx < 0 ? x : x + aw)) * sx, dy = (my - (sy < 0 ? y : y + ah)) * sy;
+                    // na zewnątrz łapie dalej niż w środku, żeby mały dodatek dało się też przesunąć
+                    if (dx < near && dx > -near / 2 && dy < near && dy > -near / 2)
+                        return new Grip(a, sx, sy, sx < 0 ? x + aw : x, sy < 0 ? y + ah : y, aw, ah, a.opt("size").v, mx - (sx < 0 ? x : x + aw), my - (sy < 0 ? y : y + ah));
+                }
+        }
+        return null;
+    }
+
+    /** Zmienia wielkość tak, żeby róg szedł za myszką, a przeciwny stał w miejscu. */
+    private void stretch(Pen p) {
+        Grip r = resizing;
+        double x = (mx - r.offX - r.x) * r.sx, y = (my - r.offY - r.y) * r.sy;
+        double part = (x * r.w + y * r.h) / (r.w * r.w + r.h * r.h);
+        r.a.opt("size").set((int) Math.round(r.size * part));
+        r.a.pen(p);
+        r.a.moveTo(p, r.sx < 0 ? r.x - r.a.width(p) : r.x, r.sy < 0 ? r.y - r.a.height(p) : r.y);
+    }
+
     private void placing(Pen p) {
         if (moved != null) move(p);
-        Addon over = moved != null ? moved : under(p);
+        if (resizing != null) stretch(p);
+        boolean busy = moved != null || resizing != null;
+        boolean onPanel = !busy && dragging == null && (inside(bar) || chosen != null && inside(card));
+        Grip grip = busy || onPanel || dragging != null ? null : grip(p);
+        Addon over = busy ? (moved != null ? moved : resizing.a) : onPanel || dragging != null ? null : grip != null ? grip.a : under(p);
+        List<float[]> taken = new ArrayList<>();
         for (Addon a : Addon.ALL) {
             if (!a.visible || !a.on) continue;
-            float aw = a.width(a.pen(p)), ah = a.height(p);
-            if (aw > 0) p.frame(a.left(p), a.top(p), aw, ah, a == chosen || a == over ? Look.accent() : 0x60FFFFFF);
+            float aw = a.width(a.pen(p)), ah = a.height(p), x = a.left(p), y = a.top(p);
+            if (aw <= 0 || ah <= 0) continue;
+            taken.add(new float[]{x, y, aw, ah});
+            boolean main = a == chosen || a == over;
+            p.frame(x, y, aw, ah, main ? Look.accent() : 0x60FFFFFF);
+            if (!main || moved == a) continue;
+            float d = Math.max(5, 4 * p.gui);
+            for (int i = 0; i < 4; i++) {
+                float cx = i % 2 == 0 ? x : x + aw, cy = i < 2 ? y : y + ah;
+                p.round(cx - d / 2 - 1, cy - d / 2 - 1, d + 2, d + 2, d / 2 + 1, 0xFF0A0D18);
+                p.round(cx - d / 2, cy - d / 2, d, d, d / 2, Look.accent());
+            }
         }
         p.u = k;
         p.smooth = true;
+        Grip held = resizing != null ? resizing : grip;
+        if (held != null) p.g.requestCursor(CursorTypes.CROSSHAIR);
+        else if (over != null) p.g.requestCursor(CursorTypes.RESIZE_ALL);
+
         float line = Math.max(1, p.gui / 2);
         if (moved != null) {
             if (guideX >= 0) p.rect(guideX - line / 2, 0, line, p.height, Look.accent());
             if (guideY >= 0) p.rect(0, guideY - line / 2, p.width, line, Look.accent());
-            return; // panel nie zasłania podczas przeciągania
         }
-        float pw = 372, ph = 128;
-        ox = Math.round((p.width - pw * k) / 2);
-        oy = Math.round(p.height / 2f - ph * k / 2);
+        if (resizing != null) {
+            String s = resizing.a.opt("size").show();
+            float tw = p.width(s, 11, true) + 14 * k, tx = (float) Math.clamp(mx + 12 * k, 0, p.width - tw), ty = (float) Math.clamp(my + 12 * k, 0, p.height - 20 * k);
+            p.round(tx, ty, tw, 20 * k, 7 * k, 0xF00B0F1D);
+            p.text(s, tx + 7 * k, ty + 10 * k, 11, true, Look.accent());
+        }
+        if (busy) return; // podczas przeciągania nic nie zasłania ekranu
+        tools(p, taken);
+        if (chosen != null) card(p);
+    }
+
+    private boolean inside(float[] r) { return mx >= r[0] && mx < r[0] + r[2] && my >= r[1] && my < r[1] + r[3]; }
+
+    /** Pasek z przyciskami; staje tam, gdzie nie zasłania żadnego dodatku. */
+    private void tools(Pen p, List<float[]> taken) {
+        float pw = 344, ph = 62, x = Math.round((p.width - pw * k) / 2), y = 0;
+        for (float part : new float[]{0.82f, 0.5f, 0.3f, 0.66f, 0.12f}) {
+            float top = Math.round(p.height * part - ph * k / 2);
+            if (y == 0) y = top;
+            if (taken.stream().noneMatch(a -> a[0] < x + pw * k && a[0] + a[2] > x && a[1] < top + ph * k && a[1] + a[3] > top)) {
+                y = top;
+                break;
+            }
+        }
+        ox = x;
+        oy = y;
+        bar = new float[]{x, y, pw * k, ph * k};
         box(p, 0, 0, pw, ph, 14, 0xF00B0F1D);
-        if (chosen == null) {
-            p.center(t("Drag the add-ons with the mouse", "Przeciągaj dodatki myszką"), sx(pw / 2), sy(20), 12, true, Look.TEXT);
-            p.center(t("Click an add-on to see its options", "Kliknij dodatek, żeby zobaczyć jego opcje"), sx(pw / 2), sy(40), 9.5f, false, Look.MUTED);
-        } else {
-            p.text(chosen.name(), sx(16), sy(20), 12, true, Look.TEXT);
-            p.text(t("Size: ", "Rozmiar: ") + chosen.opt("size").show(), sx(16), sy(40), 9.5f, false, Look.MUTED);
-            Addon a = chosen;
-            button(p, "place:hide", pw - 84, 14, 72, 24, null, t("Hide", "Ukryj"), 0, () -> {
-                a.on = false;
-                chosen = null;
-            });
-            button(p, "place:settings", pw - 166, 14, 78, 24, null, t("Settings", "Ustawienia"), 0, () -> {
-                page = Page.HUD;
-                open = a;
-                go(Page.ADDON);
-            });
-            button(p, "place:minus", pw - 222, 14, 24, 24, null, "-", 0, () -> resize(a, -5));
-            button(p, "place:plus", pw - 194, 14, 24, 24, null, "+", 0, () -> resize(a, 5));
-        }
-        p.center(t("Wheel: size   Arrows: by 1 pixel   Shift: no snapping   Ctrl+Z: undo", "Kółko: rozmiar   Strzałki: o 1 piksel   Shift: bez przyciągania   Ctrl+Z: cofnij"), sx(pw / 2), sy(64), 8.5f, false, Look.MUTED);
-        button(p, "place:undo", 12, 90, 70, 26, null, t("Undo", "Cofnij"), 0, this::undo);
-        button(p, "place:reset", 88, 90, 104, 26, null, t("Default layout", "Układ domyślny"), 0, () -> {
+        p.center(p.cut(t("Drag to move. Pull a corner or use the wheel to resize.", "Przeciągnij, żeby przesunąć. Pociągnij róg albo użyj kółka, żeby zmienić wielkość."), 8.5f, false, (pw - 16) * k), sx(pw / 2), sy(14), 8.5f, false, Look.MUTED);
+        button(p, "place:undo", 10, 27, 62, 25, null, t("Undo", "Cofnij"), 0, this::undo);
+        button(p, "place:reset", 77, 27, 100, 25, null, t("Default layout", "Układ domyślny"), 0, () -> {
             remember();
             Addon.ALL.stream().filter(a -> a.visible).forEach(Addon::resetPlace);
         });
-        button(p, "place:snap", 198, 90, 76, 26, null, Look.SNAP.on() ? t("Snap: on", "Magnes: tak") : t("Snap: off", "Magnes: nie"), 0, () -> Look.SNAP.set(Look.SNAP.on() ? 0 : 1));
-        button(p, "place:done", 280, 90, 80, 26, null, t("Done", "Gotowe"), Look.accent(), () -> go(Page.HUD));
+        button(p, "place:snap", 182, 27, 76, 25, null, Look.SNAP.on() ? t("Snap: on", "Magnes: tak") : t("Snap: off", "Magnes: nie"), 0, () -> Look.SNAP.set(Look.SNAP.on() ? 0 : 1));
+        button(p, "place:done", 263, 27, 71, 25, null, t("Done", "Gotowe"), Look.accent(), () -> go(Page.HUD));
+    }
+
+    /** Karta tuż obok wybranego dodatku: wielkość, ustawienia i ukrycie. */
+    private void card(Pen p) {
+        Addon a = chosen;
+        float pw = 214, ph = 64, gap = 9 * k;
+        if (dragging == null) { // podczas ruszania suwakiem karta stoi, choć dodatek rośnie
+            a.pen(p);
+            float x = a.left(p), y = a.top(p), aw = a.width(p), ah = a.height(p);
+            p.u = k;
+            p.smooth = true;
+            float cx = Math.clamp(x + aw / 2 - pw * k / 2, 4 * k, Math.max(4 * k, p.width - pw * k - 4 * k));
+            float cy = y + ah + gap + ph * k < p.height ? y + ah + gap : y - gap - ph * k;
+            card = new float[]{Math.round(cx), Math.round(Math.clamp(cy, 4 * k, Math.max(4 * k, p.height - ph * k - 4 * k))), pw * k, ph * k};
+        }
+        ox = card[0];
+        oy = card[1];
+        box(p, -1, -1, pw + 2, ph + 2, 13, 0x40FFFFFF);
+        box(p, 0, 0, pw, ph, 12, 0xFF10152A);
+        spot("place:card", 0, 0, pw, ph, () -> {});
+        p.text(p.cut(a.name(), 11, true, (pw - 106) * k), sx(12), sy(18), 11, true, Look.TEXT);
+        button(p, "place:settings", pw - 92, 7, 26, 22, "gear", "", 0, () -> {
+            page = Page.HUD;
+            open = a;
+            go(Page.ADDON);
+        });
+        button(p, "place:hide", pw - 61, 7, 52, 22, null, t("Hide", "Ukryj"), 0, () -> {
+            a.on = false;
+            chosen = null;
+        });
+        Opt o = a.opt("size");
+        float l = 12, sw = pw - 68, mid = 46, part = (o.v - o.min) / (float) (o.max - o.min);
+        box(p, l, mid - 2, sw, 4, 2, 0x30FFFFFF);
+        box(p, l, mid - 2, Math.max(4, sw * part), 4, 2, Look.accent());
+        box(p, l + (sw - 12) * part, mid - 6, 12, 12, 6, 0xFFFFFFFF);
+        p.text(o.show(), sx(pw - 10) - p.width(o.show(), 11, true), sy(mid), 11, true, Look.TEXT);
+        spot("place:size", l - 6, mid - 12, sw + 12, 24, null, null, (fx, fy) -> o.set(o.min + Math.round((float) (Math.clamp((fx * (sw + 12) - 12) / (sw - 12), 0, 1) * (o.max - o.min)) / o.step) * o.step));
     }
 
     private void resize(Addon a, int by) {
@@ -749,6 +876,7 @@ public final class ZorzaScreen extends Screen {
             if (!s.id.equals(field == null ? "" : field.id)) field = null;
             if (e.isRightMouse()) s.right.run();
             else if (s.drag != null) {
+                if (s.id.equals("place:size")) remember();
                 dragging = s;
                 s.drag.to((mx - s.x) / s.w, (my - s.y) / s.h);
             } else s.click.run();
@@ -757,7 +885,20 @@ public final class ZorzaScreen extends Screen {
         }
         field = null;
         if (page != Page.PLACING) return true;
+        Grip grip = e.isLeftMouse() ? measure(this::grip) : null;
+        if (grip != null) {
+            remember();
+            resizing = grip;
+            chosen = grip.a;
+            return true;
+        }
         Addon a = measure(this::under);
+        if (twice && a != null && a == chosen) {
+            page = Page.HUD;
+            open = a;
+            go(Page.ADDON);
+            return true;
+        }
         chosen = a;
         if (a == null) return true;
         remember();
@@ -778,13 +919,18 @@ public final class ZorzaScreen extends Screen {
             move(p);
             return null;
         });
+        if (resizing != null) measure(p -> {
+            stretch(p);
+            return null;
+        });
         return true;
     }
 
     @Override
     public boolean mouseReleased(MouseButtonEvent e) {
-        if (moved != null && !undo.isEmpty() && undo.peek().equals(places())) undo.pop(); // samo kliknięcie, bez ruchu
-        if (dragging != null || moved != null) Config.save();
+        if ((moved != null || resizing != null) && !undo.isEmpty() && undo.peek().equals(places())) undo.pop(); // samo kliknięcie, bez ruchu
+        if (dragging != null || moved != null || resizing != null) Config.save();
+        resizing = null;
         dragging = null;
         moved = null;
         return true;
@@ -879,6 +1025,7 @@ public final class ZorzaScreen extends Screen {
 
     @Override
     public void removed() {
+        typing(false);
         Config.save();
         Ways.save();
     }

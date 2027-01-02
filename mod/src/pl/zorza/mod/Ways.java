@@ -17,10 +17,13 @@ import static pl.zorza.mod.Zorza.t;
 /** Waypointy bieżącego świata lub serwera, zapisane w config/zorza-waypoints.json. W pamięci są tylko te z tego świata. */
 public final class Ways {
     static final int MAX = 200, NAME = 32;
+    public static final List<String> ICONS = List.of("", "w_home", "w_bed", "w_chest", "w_pick", "w_gem", "w_cave", "w_sword", "death", "w_portal", "w_tree", "food", "fire", "w_star", "w_heart", "w_flag");
 
     public static final class Way {
         public String name;
         public String dimension;
+        /** Jedna z ICONS; pusta = pierwsza litera nazwy. */
+        public String icon = "";
         public int x, y, z, color;
         public boolean on = true;
         boolean death;
@@ -67,6 +70,7 @@ public final class Ways {
             Way w = add(t("Last death", "Ostatnia śmierć"));
             if (w != null) {
                 w.death = true;
+                w.icon = "death";
                 w.color = 0xFFFB7185;
                 save();
             }
@@ -111,6 +115,8 @@ public final class Ways {
                 Integer c = Opt.parse(o.get("color").getAsString());
                 w.color = c == null ? Look.COLORS[1] : c;
                 w.on = o.get("on").getAsBoolean();
+                String icon = o.has("icon") ? o.get("icon").getAsString() : "";
+                w.icon = ICONS.contains(icon) ? icon : "";
                 w.death = o.has("death") && o.get("death").getAsBoolean();
                 LIST.add(w);
             } catch (RuntimeException ignored) {
@@ -131,6 +137,7 @@ public final class Ways {
             o.addProperty("z", w.z);
             o.addProperty("color", Opt.hex(w.color));
             o.addProperty("on", w.on);
+            if (!w.icon.isEmpty()) o.addProperty("icon", w.icon);
             if (w.death) o.addProperty("death", true);
             all.add(o);
         }
@@ -145,6 +152,12 @@ public final class Ways {
     static String clean(String s) {
         s = s.replaceAll("[\\p{Cntrl}§]", "").strip();
         return s.length() > NAME ? s.substring(0, NAME) : s;
+    }
+
+    /** Ikonka albo pierwsza litera nazwy, wyśrodkowana w (x, y). */
+    static void symbol(Pen p, Way w, String icon, float x, float y, float size, int color) {
+        if (!icon.isEmpty()) p.icon(icon, x - size * 0.65f, y - size * 0.65f, size * 1.3f, color);
+        else if (!w.name.isEmpty()) p.center(w.name.substring(0, w.name.offsetByCodePoints(0, 1)).toUpperCase(Locale.ROOT), x, y, size / p.u, true, color);
     }
 
     /** Znaczniki na ekranie gry. Rysowane przed dodatkami, więc nigdy ich nie zasłaniają. */
@@ -171,7 +184,7 @@ public final class Ways {
                 float r = 8 * p.u;
                 p.round(x - r - p.u, y - r - p.u, 2 * (r + p.u), 2 * (r + p.u), r + p.u, 0x990A0D18);
                 p.round(x - r, y - r, 2 * r, 2 * r, r, w.color);
-                if (!w.name.isEmpty()) p.center(w.name.substring(0, w.name.offsetByCodePoints(0, 1)).toUpperCase(Locale.ROOT), x, y, 9, true, Pen.on(w.color));
+                symbol(p, w, w.icon, x, y, 9 * p.u, Pen.on(w.color));
                 String text = (label == 1 || label == 0 && aimed ? w.name : "") + (a.opt("distance").on() ? (label == 1 || label == 0 && aimed ? "  " : "") + Math.round(distance(w)) + " m" : "");
                 if (text.isBlank()) continue;
                 float tw = p.width(text, 8, true) + 8 * p.u;

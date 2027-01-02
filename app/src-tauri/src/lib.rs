@@ -3,6 +3,7 @@ mod i18n;
 mod auth;
 mod content;
 mod game;
+mod guard;
 mod jar;
 mod net;
 mod profiles;
@@ -480,6 +481,28 @@ async fn install_modpack(app: AppHandle, pid: String, hit: content::Hit) -> Resu
     result
 }
 
+/// Nieznane i podejrzane mody, o ktorych okno ostrzega przed uruchomieniem gry.
+#[tauri::command]
+async fn guard_mods(pid: String) -> Result<guard::Verdict, String> {
+    let dir = checked_dir(&pid)?;
+    if loader_of(&profile_of(&pid)?) == "vanilla" {
+        return Ok(guard::Verdict::default()); // czysta gra nie wczytuje modow
+    }
+    guard::check(&dir).await
+}
+
+/// Gracz uznal te pliki za bezpieczne; po zmianie pliku ostrzezenie wroci.
+#[tauri::command]
+fn guard_trust(sums: Vec<String>) {
+    guard::trust(sums);
+}
+
+#[tauri::command]
+fn guard_disable(pid: String, files: Vec<String>, game_state: State<'_, GameState>) -> Result<(), String> {
+    not_running(&game_state, &pid)?;
+    guard::disable(&checked_dir(&pid)?, &files)
+}
+
 #[tauri::command]
 fn installed_mods(pid: String) -> Result<Vec<content::InstalledFile>, String> {
     Ok(content::list_mods(&checked_dir(&pid)?))
@@ -729,6 +752,9 @@ pub fn run() {
             remove_many,
             install_modpack,
             installed_mods,
+            guard_mods,
+            guard_trust,
+            guard_disable,
             toggle_mod,
             remove_mod,
             installed_packs,

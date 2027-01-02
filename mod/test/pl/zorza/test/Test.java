@@ -11,7 +11,6 @@ import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.debug.DebugScreenEntries;
 import net.minecraft.client.gui.screens.TitleScreen;
-import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.MouseButtonInfo;
@@ -22,6 +21,7 @@ import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import org.lwjgl.sdl.SDLKeyboard;
 import pl.zorza.mod.Addon;
 import pl.zorza.mod.Binds;
 import pl.zorza.mod.Freelook;
@@ -139,12 +139,12 @@ public final class Test implements ClientModInitializer {
         then(3, () -> shot("02-gra"));
         then(3, () -> tap(Zorza.menuKey));
         then(2, () -> { check("menu pod prawym Shiftem", menu() != null); shot("03-menu"); });
-        then(2, () -> { boolean was = Addon.FPS.on; click("card:fps"); check("karta przelacza", Addon.FPS.on != was); click("card:fps"); click("search"); for (char c : "ping".toCharArray()) type(c); });
+        then(2, () -> { boolean was = Addon.FPS.on; click("card:fps"); check("karta przelacza", Addon.FPS.on != was); click("card:fps"); click("search"); check("pole czeka na litery", writing()); write("ping"); });
         then(2, () -> { check("szukanie", menu().where("card:tabping") != null && menu().where("card:fps") == null); shot("04-szukaj"); key(InputConstants.KEY_ESCAPE); click("tab:HUD"); });
         then(2, () -> reach("gear:server"));
         then(2, () -> shot("05-serwer"));
         then(2, () -> reach("opt:color"));
-        then(2, () -> { click("hex"); for (char c : "#FF8800".toCharArray()) type(c); });
+        then(2, () -> { click("hex"); write("#FF8800"); });
         then(2, () -> { check("hex " + Integer.toHexString(Addon.SERVER.opt("color").v), Addon.SERVER.opt("color").v == 0xFFFF8800); shot("06-kolor"); key(InputConstants.KEY_ESCAPE); click("square"); });
         then(2, () -> { check("kwadrat koloru " + Integer.toHexString(Addon.SERVER.opt("color").v), Addon.SERVER.opt("color").v != 0xFFFF8800); click("color:2"); check("gotowy kolor", Addon.SERVER.opt("color").v == 0xFF38BDF8); click("done"); });
         then(2, () -> scrollTo("bind:server"));
@@ -159,9 +159,10 @@ public final class Test implements ClientModInitializer {
         then(2, () -> { click("tab:LOOK"); });
         then(2, () -> { shot("09-wyglad"); click("tab:WAYS"); });
         then(2, () -> click("ways:add"));
-        then(2, () -> { click("way:name"); for (char c : "Dom na wzgórzu".toCharArray()) type(c); });
-        then(2, () -> { key(InputConstants.KEY_RETURN); click("way:x"); for (char c : ("" + (mc.player.getBlockX() + 12)).toCharArray()) type(c); });
-        then(2, () -> { key(InputConstants.KEY_RETURN); check("waypoint " + Ways.LIST.getFirst().name, Ways.LIST.getFirst().name.equals("Dom na wzgórzu") && Ways.LIST.getFirst().x == mc.player.getBlockX() + 12); shot("10-waypoint"); click("back"); Ways.add("Baza"); });
+        then(2, () -> { click("way:name"); write("Dom na wzgórzu"); });
+        then(2, () -> { key(InputConstants.KEY_RETURN); click("way:x"); write("" + (mc.player.getBlockX() + 12)); });
+        then(2, () -> { key(InputConstants.KEY_RETURN); check("waypoint " + Ways.LIST.getFirst().name, Ways.LIST.getFirst().name.equals("Dom na wzgórzu") && Ways.LIST.getFirst().x == mc.player.getBlockX() + 12); click("way:icon:w_home"); });
+        then(2, () -> { check("ikonka", Ways.LIST.getFirst().icon.equals("w_home")); shot("10-waypoint"); click("back"); Ways.add("Baza"); });
         then(2, () -> { shot("11-waypointy"); mc.gui.screen().onClose(); });
         then(4, () -> { mc.player.setYRot(-90); mc.player.setXRot(0); Addon.WAYPOINTS.opt("label").v = 1; });
         then(2, () -> shot("12-znacznik"));
@@ -177,8 +178,45 @@ public final class Test implements ClientModInitializer {
             s.mouseReleased(at(to, 60, 1));
             check("przeciaganie i srodek " + Addon.FPS.x, Addon.FPS.x > 0.4);
         });
-        then(2, () -> { double x = Addon.FPS.x; key(InputConstants.KEY_RIGHT); check("strzalka", Addon.FPS.x > x); shot("15-ukladanie"); click("place:undo"); click("place:undo"); check("cofnij " + Addon.FPS.x, Addon.FPS.x < 0.1); });
-        then(2, () -> { click("place:done"); key(InputConstants.KEY_ESCAPE); check("Esc zamyka", mc.gui.screen() == null); });
+        then(2, () -> { double x = Addon.FPS.x; key(InputConstants.KEY_RIGHT); check("strzalka", Addon.FPS.x > x); shot("15-ukladanie");
+            double[] c = menu().where("place:card");
+            check("karta przy dodatku", c != null);
+            double gs = mc.getWindow().getGuiScale(), right = 40, bottom = 0;
+            int before = Addon.FPS.opt("size").v;
+            // dolny prawy róg FPS: szukamy go, przesuwając myszkę po przekątnej
+            double px = Addon.FPS.x * mc.getWindow().getWidth(), py = Addon.FPS.y * mc.getWindow().getHeight();
+            for (int dx = -40; dx < 260 && Addon.FPS.opt("size").v == before; dx += 4) for (int dy = 0; dy < 90 && Addon.FPS.opt("size").v == before; dy += 4) {
+                double x0 = (px + dx) / gs, y0 = (py + dy) / gs;
+                mc.gui.screen().mouseClicked(at(x0, y0, 1), false);
+                mc.gui.screen().mouseDragged(at(x0 + 40, y0 + 15, 1), 0, 0);
+                if (Addon.FPS.opt("size").v <= before) { mc.gui.screen().mouseReleased(at(x0 + 40, y0 + 15, 1)); click("place:undo"); continue; }
+                frame();
+                shot("20-rozciaganie");
+                mc.gui.screen().mouseReleased(at(x0 + 40, y0 + 15, 1));
+            }
+            check("ciagniecie za rog powieksza " + before + " -> " + Addon.FPS.opt("size").v, Addon.FPS.opt("size").v > before);
+            click("place:undo");
+            check("cofniecie wielkosci", Addon.FPS.opt("size").v == before);
+            click("place:undo"); click("place:undo"); check("cofnij " + Addon.FPS.x, Addon.FPS.x < 0.1); });
+        then(2, () -> { click("place:done"); key(InputConstants.KEY_ESCAPE); check("Esc zamyka", mc.gui.screen() == null && !writing()); });
+        then(2, () -> {
+            mc.gui.hud.getChat().addClientSystemMessage(net.minecraft.network.chat.Component.literal("§aPierwsza wiadomość do skopiowania, na tyle długa, żeby zajęła na czacie więcej niż jeden wiersz tekstu"));
+            mc.gui.hud.getChat().addClientSystemMessage(net.minecraft.network.chat.Component.literal("Druga wiadomość"));
+            mc.gui.setScreen(new net.minecraft.client.gui.screens.ChatScreen("", false));
+        });
+        then(3, () -> {
+            List<String> got = new ArrayList<>();
+            var clipboard = pl.zorza.mod.ChatCopy.out;
+            pl.zorza.mod.ChatCopy.out = got::add;
+            double y = mc.getWindow().getGuiScaledHeight() - 44;
+            mc.gui.screen().mouseClicked(at(30, y, 1), false);
+            mc.gui.screen().mouseClicked(at(30, y - 18, 3), false);
+            mc.gui.screen().mouseClicked(at(mc.getWindow().getGuiScaledWidth() - 5, 5, 1), false);
+            pl.zorza.mod.ChatCopy.out = clipboard;
+            check("kopiowanie z czatu " + got, got.size() == 2 && got.get(0).equals("Druga wiadomość") && got.get(1).startsWith("Pierwsza wiadomość") && got.get(1).endsWith("wiersz tekstu"));
+            org.lwjgl.sdl.SDLMouse.SDL_WarpMouseInWindow(mc.getWindow().handle(), 120, mc.getWindow().getScreenHeight() - (float) (62 * mc.getWindow().getGuiScale()));
+        });
+        then(4, () -> { shot("21-czat"); mc.gui.setScreen(null); });
         then(30, () -> { cmd("weather rain", "execute at @s run summon cow ~4 ~ ~ {NoAI:1b}", "scoreboard objectives add a dummy", "scoreboard objectives setdisplay list a", "execute at @s run summon wither ~20 ~ ~ {NoAI:1b}", "item replace entity @s armor.head with carved_pumpkin", "say test"); mc.options.setCameraType(CameraType.THIRD_PERSON_BACK); });
         then(2, () -> { check("hitboxy", mc.debugEntries.isCurrentlyEnabled(DebugScreenEntries.ENTITY_HITBOXES)); check("dodatki widoczne przy hitboxach", Addon.shown()); shot("16-hitboxy"); mc.options.setCameraType(CameraType.FIRST_PERSON); mc.options.keyPlayerList.setDown(true); });
         then(4, () -> {});
@@ -192,7 +230,7 @@ public final class Test implements ClientModInitializer {
         then(2, () -> {
             try {
                 String c = java.nio.file.Files.readString(mc.gameDirectory.toPath().resolve("config/zorza.json")), w = java.nio.file.Files.readString(mc.gameDirectory.toPath().resolve("config/zorza-waypoints.json"));
-                check("zapis", c.contains("key.keyboard.v") && c.contains("#38BDF8") && w.contains("Dom na wzg") && w.contains("world:"));
+                check("zapis", c.contains("key.keyboard.v") && c.contains("#38BDF8") && w.contains("Dom na wzg") && w.contains("w_home") && w.contains("world:"));
             } catch (java.io.IOException e) {
                 check("zapis " + e, false);
             }
@@ -269,7 +307,13 @@ public final class Test implements ClientModInitializer {
     }
 
     private static void key(int key) { mc.gui.screen().keyPressed(new KeyEvent(key, 0, 0, false)); }
-    private static void type(char c) { mc.gui.screen().charTyped(new CharacterEvent(c)); }
+    private static boolean writing() { return SDLKeyboard.SDL_TextInputActive(mc.getWindow().handle()); }
+    /** Tą samą drogą, którą przychodzą litery z klawiatury; bez zgody systemu na pisanie nic nie wpisze. */
+    private static void write(String s) {
+        frame();
+        if (writing()) mc.keyboardHandler.textInput(mc.getWindow().handle(), s);
+        frame();
+    }
     private static void tap(KeyMapping k) { KeyMapping.click(InputConstants.getKey(k.saveString())); }
     private static void cmd(String... all) { for (String c : all) mc.player.connection.sendCommand(c); }
     private static MouseButtonEvent at(double x, double y, int button) { return new MouseButtonEvent(x, y, new MouseButtonInfo(button, 0)); }
