@@ -230,6 +230,14 @@ public abstract class Addon {
         y = Math.clamp(top / Math.max(1, p.height - height(pen(p))), 0, 1);
     }
 
+    /**
+     * F1 chowa dodatki, a F3 ma własne napisy w tym samym miejscu; nasze menu rysuje dodatki samo.
+     * Pytamy o samo okno F3, bo „showDebugScreen” jest prawdą także przy włączonych hitboxach.
+     */
+    public static boolean shown() {
+        return mc().player != null && !mc().gui.hud.isHidden() && !mc().debugEntries.isOverlayVisible() && !(mc().gui.screen() instanceof ZorzaScreen);
+    }
+
     public static void drawAll(GuiGraphicsExtractor g) {
         LEFT.update(mc().options.keyAttack.isDown());
         RIGHT.update(mc().options.keyUse.isDown());

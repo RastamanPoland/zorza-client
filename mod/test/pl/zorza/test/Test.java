@@ -121,7 +121,7 @@ public final class Test implements ClientModInitializer {
         });
         then(20, () -> { check("przyblizenie jednym nacisnieciem", mc.gameRenderer.mainCamera().getFov() < fov / 3); tap(Zorza.zoomKey); });
         then(3, () -> {
-            check("drugie nacisniecie konczy", Math.abs(mc.gameRenderer.mainCamera().getFov() - fov) < 1);
+            check("drugie nacisniecie konczy " + fov + " -> " + mc.gameRenderer.mainCamera().getFov() + " wlaczone " + pl.zorza.mod.Zoom.held() + " fps " + mc.getFps(), Math.abs(mc.gameRenderer.mainCamera().getFov() - fov) < 1);
             Addon.ZOOM.opt("mode").v = 0;
             yaw = mc.player.getYRot();
             Zorza.lookKey.setDown(true);
@@ -180,7 +180,7 @@ public final class Test implements ClientModInitializer {
         then(2, () -> { double x = Addon.FPS.x; key(InputConstants.KEY_RIGHT); check("strzalka", Addon.FPS.x > x); shot("15-ukladanie"); click("place:undo"); click("place:undo"); check("cofnij " + Addon.FPS.x, Addon.FPS.x < 0.1); });
         then(2, () -> { click("place:done"); key(InputConstants.KEY_ESCAPE); check("Esc zamyka", mc.gui.screen() == null); });
         then(30, () -> { cmd("weather rain", "execute at @s run summon cow ~4 ~ ~ {NoAI:1b}", "scoreboard objectives add a dummy", "scoreboard objectives setdisplay list a", "execute at @s run summon wither ~20 ~ ~ {NoAI:1b}", "item replace entity @s armor.head with carved_pumpkin", "say test"); mc.options.setCameraType(CameraType.THIRD_PERSON_BACK); });
-        then(2, () -> { check("hitboxy", mc.debugEntries.isCurrentlyEnabled(DebugScreenEntries.ENTITY_HITBOXES)); shot("16-hitboxy"); mc.options.setCameraType(CameraType.FIRST_PERSON); mc.options.keyPlayerList.setDown(true); });
+        then(2, () -> { check("hitboxy", mc.debugEntries.isCurrentlyEnabled(DebugScreenEntries.ENTITY_HITBOXES)); check("dodatki widoczne przy hitboxach", Addon.shown()); shot("16-hitboxy"); mc.options.setCameraType(CameraType.FIRST_PERSON); mc.options.keyPlayerList.setDown(true); });
         then(4, () -> {});
         then(2, () -> { shot("17-dynia-deszcz"); mc.options.keyPlayerList.setDown(false); Addon.HITBOX.on = false; });
         then(20, () -> { check("hitboxy wylaczone", !mc.debugEntries.isCurrentlyEnabled(DebugScreenEntries.ENTITY_HITBOXES)); mc.gameMode.attack(mc.player, mc.level.entitiesForRendering().iterator().next()); cmd("gamemode survival", "kill @s"); });
