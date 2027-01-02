@@ -35,6 +35,7 @@ public final class Zorza implements ClientModInitializer {
         Hits.tick(mc.player);
         Ways.tick();
         Health.tick();
+        LightGrid.tick();
         if (mc.level == null) {
             ServerLogo.clear();
             return;

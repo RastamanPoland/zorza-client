@@ -3,7 +3,7 @@
     "version": "0.11.4",
     "date": "2027-01-02",
     "en": [
-      "New in-game menu under Right Shift (Minecraft 26.4.1 with Fabric) with 44 add-ons: FPS, keys, armor, server logo, waypoints with icons, copying from chat, damage numbers, hearts over heads, block and creature info with the best tool and breeding food, freelook, zoom, hitboxes, your own crosshair and more. Add it with the “In-game menu” button in a profile",
+      "New in-game menu under Right Shift (Minecraft 26.4.1 with Fabric) with 45 add-ons: FPS, keys, armor, server logo, waypoints with icons, copying from chat, damage numbers, hearts over heads, block and creature info with the best tool and breeding food, light grid on blocks, freelook, zoom, hitboxes, your own crosshair and more. Add it with the “In-game menu” button in a profile",
       "Every add-on has a description, its own shortcut key, nine background styles (also rainbow), any color (also by hex code), and can be placed on screen with snapping and undo",
       "New Minecraft main menu with the northern lights (part of the in-game menu, can be turned off)",
       "Before the game starts, the launcher warns you about mods that are not on Modrinth or CurseForge, or that look like they steal accounts",
@@ -12,7 +12,7 @@
       "The game opens in a larger window, and the launcher has a dark title bar and nicer questions before removing things"
     ],
     "pl": [
-      "Nowe menu w grze pod prawym Shiftem (Minecraft 26.4.1 z Fabric) z 44 dodatkami: FPS, klawisze, zbroja, logo serwera, waypointy z ikonkami, kopiowanie z czatu, liczby obrażeń, serduszka nad głowami, podgląd bloku i stworzenia z najlepszym narzędziem i jedzeniem do rozmnażania, freelook, przybliżenie, hitboxy, własny celownik i inne. Dodasz je przyciskiem „Menu w grze” w profilu",
+      "Nowe menu w grze pod prawym Shiftem (Minecraft 26.4.1 z Fabric) z 45 dodatkami: FPS, klawisze, zbroja, logo serwera, waypointy z ikonkami, kopiowanie z czatu, liczby obrażeń, serduszka nad głowami, podgląd bloku i stworzenia z najlepszym narzędziem i jedzeniem do rozmnażania, siatka jasności na blokach, freelook, przybliżenie, hitboxy, własny celownik i inne. Dodasz je przyciskiem „Menu w grze” w profilu",
       "Każdy dodatek ma opis, własny skrót klawiszowy, dziewięć wyglądów tła (także tęczę), dowolny kolor (także kod hex) i daje się ułożyć na ekranie z wyrównywaniem i cofaniem",
       "Nowe menu główne Minecrafta z zorzą (razem z menu w grze, można je wyłączyć)",
       "Przed startem gry launcher ostrzega o modach, których nie ma na Modrinth ani CurseForge albo które wyglądają na kradnące konta",

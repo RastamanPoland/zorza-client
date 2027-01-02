@@ -155,6 +155,14 @@ public abstract class Addon {
         Opt.toggle("hurt", "Only when hurt", "Tylko ranni", "Hides health that is full", "Chowa zdrowie, gdy jest pełne", false),
         Opt.slider("size", "Size", "Wielkość", "Size over the heads", "Wielkość nad głowami", 50, 200, 10, 100, "%"),
         Opt.slider("far", "Distance", "Zasięg", "From how far you see it", "Z jak daleka je widać", 8, 64, 4, 32, " m"));
+    public static final Addon LIGHTGRID = new Hidden("lightgrid", "Light grid", "Siatka jasności", "Colors blocks around you by light and shows where monsters can appear", "Koloruje bloki wokół według światła i pokazuje, gdzie mogą pojawić się potwory", false,
+        Opt.choice("style", "Show", "Pokazuj", "What appears on the blocks", "Co widać na blokach", 2, "Squares", "Kwadraty", "Numbers", "Liczby", "Both", "Oba"),
+        Opt.toggle("danger", "Only dangerous", "Tylko groźne", "Hides the places where monsters cannot appear", "Chowa miejsca, gdzie potwory się nie pojawią", false),
+        Opt.slider("far", "Distance", "Zasięg", "How far around you", "Jak daleko wokół Ciebie", 4, 16, 1, 9, ""),
+        Opt.slider("clear", "Transparency", "Przezroczystość", "Transparency of the squares", "Przezroczystość kwadratów", 0, 90, 5, 30, "%"),
+        Opt.color("always", "Monsters at any time", "Potwory o każdej porze", "Dark places", "Ciemne miejsca", 0xFFEF4444),
+        Opt.color("night", "Monsters only at night", "Potwory tylko w nocy", "Places lit only by the sky", "Miejsca oświetlone tylko przez niebo", 0xFFFACC15),
+        Opt.color("safe", "Safe", "Bezpiecznie", "Enough light from torches", "Dość światła z pochodni", 0xFF4ADE80));
     public static final Addon BRIGHT = new Hidden("bright", "Full brightness", "Pełna jasność", "You see well at night and in caves", "Widzisz dobrze w nocy i w jaskiniach", false,
         Opt.slider("power", "Strength", "Siła", "How much brighter", "Jak mocno rozjaśnia", 10, 100, 5, 100, "%"));
     public static final Addon TIME = new Hidden("time", "Own time of day", "Własna pora dnia", "Changes the sky only for you", "Zmienia niebo tylko u Ciebie", false,
@@ -172,7 +180,7 @@ public abstract class Addon {
     public static final Addon TABPING = new Hidden("tabping", "Ping in numbers", "Ping w liczbach", "The player list shows numbers instead of bars", "Lista graczy pokazuje liczby zamiast kresek", false);
     public static final Addon OWNNAME = new Hidden("ownname", "Own nickname", "Własny nick", "You see your own nickname in third person", "Widzisz swój nick w widoku zza postaci", false);
     public static final List<Addon> ALL = List.of(FPS, PING, CPS, COORDS, BIOME, KEYS, ARMOR, EFFECTS, CLOCK, SESSION, COMPASS, SPEED, DAY, COUNT, TARGET, LIGHT, DEATH, MEMORY, SERVER, COMBO, REACH, FOOD, ARROWS,
-        ZOOM, FREELOOK, WAYPOINTS, SPRINT, CROSSHAIR, OUTLINE, HITBOX, DAMAGE, HEARTS, BRIGHT, TIME, RAIN, FIRE, PUMPKIN, SCORES, BOSS, TOASTS, CHATTIME, CHATCOPY, TABPING, OWNNAME);
+        ZOOM, FREELOOK, WAYPOINTS, SPRINT, CROSSHAIR, OUTLINE, HITBOX, DAMAGE, HEARTS, LIGHTGRID, BRIGHT, TIME, RAIN, FIRE, PUMPKIN, SCORES, BOSS, TOASTS, CHATTIME, CHATCOPY, TABPING, OWNNAME);
 
     public final String id;
     /** Czy rysuje coś na ekranie gry (ma położenie). */

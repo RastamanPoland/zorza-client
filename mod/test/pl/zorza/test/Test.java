@@ -108,7 +108,7 @@ public final class Test implements ClientModInitializer {
         then(4, () -> wake());
         then(50, () -> { Addon.TOASTS.on = true; Addon.HITBOX.opt("color").v = 0xFF3DDC97; cmd("time set noon", "effect give @s speed 90 1", "item replace entity @s armor.head with diamond_helmet[damage=300]", "item replace entity @s armor.chest with netherite_chestplate[damage=100]", "item replace entity @s weapon.mainhand with diamond_sword[damage=40]", "item replace entity @s hotbar.3 with arrow 17"); });
         then(10, () -> {
-            for (Addon a : Addon.ALL) if (a.visible || a == Addon.HEARTS || a == Addon.DAMAGE || a == Addon.CHATCOPY) a.on = true;
+            for (Addon a : Addon.ALL) if (a.visible || a == Addon.HEARTS || a == Addon.LIGHTGRID || a == Addon.DAMAGE || a == Addon.CHATCOPY) a.on = true;
             fov = mc.gameRenderer.mainCamera().getFov();
             Zorza.zoomKey.setDown(true);
         });
@@ -166,6 +166,18 @@ public final class Test implements ClientModInitializer {
         then(2, () -> { shot("11-waypointy"); mc.gui.screen().onClose(); });
         then(4, () -> { mc.player.setYRot(-90); mc.player.setXRot(0); Addon.WAYPOINTS.opt("label").v = 1; });
         then(2, () -> shot("12-znacznik"));
+        then(25, () -> { Addon.LIGHTGRID.on = true; mc.player.setXRot(35); cmd("execute at @s positioned ~4 ~ ~ run setblock ~ ~ ~ torch", "execute at @s run fill ~6 ~2 ~-5 ~10 ~2 ~-2 stone", "execute at @s run setblock ~2 ~-1 ~2 glass", "execute at @s run setblock ~2 ~ ~4 smooth_stone_slab"); });
+        then(2, () -> {
+            int[] n = new int[3];
+            for (var c : pl.zorza.mod.LightGrid.cells) n[c.danger()]++;
+            check("siatka jasnosci: bezpieczne " + n[0] + ", noca " + n[1] + ", zawsze " + n[2], n[0] > 20 && n[1] > 20);
+            var me = mc.player.blockPosition();
+            check("szklo i polplyta bez potworow", pl.zorza.mod.LightGrid.cells.stream().noneMatch(c -> c.x() == me.getX() + 2 && (c.z() == me.getZ() + 2 || c.z() == me.getZ() + 4)));
+            check("zwykly blok obok z potworami", pl.zorza.mod.LightGrid.cells.stream().anyMatch(c -> c.x() == me.getX() + 2 && c.z() == me.getZ() + 3));
+            shot("30-siatka");
+            Addon.LIGHTGRID.on = false;
+            cmd("execute at @s positioned ~4 ~ ~ run setblock ~ ~ ~ air", "execute at @s run fill ~6 ~2 ~-5 ~10 ~2 ~-2 air", "execute at @s run setblock ~2 ~-1 ~2 grass_block", "execute at @s run setblock ~2 ~ ~4 air");
+        });
         then(6, () -> { mc.player.setXRot(70); });
         then(2, () -> shot("27-blok"));
         then(25, () -> { int i = 1; for (Addon a : Addon.ALL) if (a.visible) a.opt("skin").v = i++ % 9; Addon.COORDS.opt("rainbow").v = 1; mc.player.setXRot(20);

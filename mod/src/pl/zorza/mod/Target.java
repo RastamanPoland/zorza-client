@@ -60,6 +60,7 @@ final class Target extends Addon {
         super("target", true, false, 0.5, 0.16,
             Opt.toggle("blocks", "Blocks", "Bloki", "Shows the block you look at", "Pokazuje blok, na który patrzysz", true),
             Opt.toggle("tool", "Best tool", "Najlepsze narzędzie", "What you need to break the block and how long it takes", "Czym rozbić blok i ile to potrwa", true),
+            Opt.toggle("spawn", "Monsters on the block", "Potwory na bloku", "Whether monsters can appear on top of it", "Czy potwory mogą się na nim pojawić", true),
             Opt.toggle("mobs", "Creatures and players", "Stworzenia i gracze", "Shows name and health", "Pokazuje nazwę i zdrowie", true),
             Opt.toggle("food", "Breeding food", "Jedzenie do rozmnażania", "What to feed the animal so that it has young", "Czym nakarmić zwierzę, żeby miało młode", true),
             Opt.slider("far", "Creature distance", "Zasięg stworzeń", "From how far creatures are shown", "Z jak daleka pokazywać stworzenia", 4, 32, 2, 12, " m"));
@@ -67,7 +68,7 @@ final class Target extends Addon {
 
     String name() { return t("Looking at", "Patrzysz na"); }
     String about() { return t("Block with the best tool, or a creature with its health and food", "Blok i najlepsze narzędzie albo stworzenie, jego zdrowie i jedzenie"); }
-    boolean uses(Opt o) { return o.id.equals("tool") ? opt("blocks").on() : !(o.id.equals("food") || o.id.equals("far")) || opt("mobs").on(); }
+    boolean uses(Opt o) { return o.id.equals("tool") || o.id.equals("spawn") ? opt("blocks").on() : !(o.id.equals("food") || o.id.equals("far")) || opt("mobs").on(); }
 
     Info info() {
         Minecraft mc = Minecraft.getInstance();
@@ -109,6 +110,15 @@ final class Target extends Addon {
         if (state.isAir()) return null;
         List<Row> rows = new ArrayList<>();
         if (opt("tool").on()) tools(mc, state, pos, rows);
+        if (opt("spawn").on()) {
+            int danger = LightGrid.danger(mc.level, pos.above());
+            rows.add(new Row(List.of(), t("Monsters: ", "Potwory: ") + switch (danger) {
+                case 2 -> t("at any time", "o każdej porze");
+                case 1 -> t("only at night", "tylko w nocy");
+                case 0 -> t("no, enough light", "nie, jest dość światła");
+                default -> t("never here", "tu się nie pojawią");
+            }, danger == 2 ? BAD : danger == 1 ? 0xFFFACC15 : 0));
+        }
         ItemStack icon = state.getCloneItemStack(mc.level, pos, false);
         return new Info(icon, state.getBlock().getName().getString(), 0, 0, rows);
     }

@@ -79,6 +79,7 @@ icon("ownname", lambda l, r, b, o, d, q: (b(6, 6, 42, 18, 4), l(14, 12, 34, 12),
 icon("toasts", lambda l, r, b, o, d, q: (l(11, 34, 37, 34, 33, 28, 33, 18), r(24, 18, 9, 180, 360), l(15, 18, 15, 28, 11, 34), l(21, 41, 27, 41), l(5, 43, 43, 5)))
 icon("damage", lambda l, r, b, o, d, q: (d.polygon(q(*[v for i in range(16) for v in (20 + (17 if i % 2 == 0 else 10) * math.sin(i * math.pi / 8), 26 - (17 if i % 2 == 0 else 10) * math.cos(i * math.pi / 8))]), None, 255, 3 * K), l(34, 9, 44, 9), l(16, 26, 24, 26)))
 icon("hearts", lambda l, r, b, o, d, q: (d.ellipse(q(10, 4, 25, 19), 255), d.ellipse(q(23, 4, 38, 19), 255), d.polygon(q(12, 16, 36, 16, 24, 29), 255), d.rectangle(q(19, 10, 29, 17), 255), r(24, 48, 13, 200, 340)))
+icon("lightgrid", lambda l, r, b, o, d, q: (b(5, 5, 43, 43, 3), l(5, 18, 43, 18), l(5, 31, 43, 31), l(18, 5, 18, 43), l(31, 5, 31, 43), d.rectangle(q(18, 18, 31, 31), 255)))
 # ikonki waypointów (czaszka, ogień i jedzenie są wspólne z dodatkami)
 icon("w_home", lambda l, r, b, o, d, q: (l(5, 24, 24, 7, 43, 24), l(11, 20, 11, 41, 37, 41, 37, 20), l(20, 41, 20, 29, 28, 29, 28, 41)))
 icon("w_star", lambda l, r, b, o, d, q: d.polygon(q(*[v for i in range(10) for v in (24 + (20 if i % 2 == 0 else 8.5) * math.sin(i * math.pi / 5), 25 - (20 if i % 2 == 0 else 8.5) * math.cos(i * math.pi / 5))]), 255))
