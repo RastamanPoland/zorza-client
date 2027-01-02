@@ -13,7 +13,7 @@ import static pl.zorza.mod.Zorza.t;
 
 /** Drugi wygląd menu, jak w dawnych klientach: przesuwane okienka z listami i czcionką Minecrafta. */
 final class Classic {
-    private static final float WIDE = 134, TITLE = 16, ROW = 14;
+    private static final float WIDE = 134, TITLE = 15, ROW = 13;
 
     private static final class Win {
         final String id;
@@ -131,7 +131,7 @@ final class Classic {
         rect(x, from - 1, WIDE, 1, Look.accent());
         if (body > 0) rect(x, from, WIDE, body, Pen.alpha(0xFF141414, full * 0.85));
         s.spot("window:body:" + w.id, x, top, WIDE, TITLE + body, () -> {});
-        p.text(w.title(), s.sx(x + 5), s.sy(top + 7.5f), 9, true, Look.TEXT);
+        p.text(w.title(), s.sx(x + 5), s.sy(top + 7), 8, true, Look.TEXT);
         s.spot("window:" + w.id, x, top, WIDE, TITLE, null, () -> w.closed = !w.closed, (fx, fy) -> {
             if (held != w) {
                 held = w;
@@ -144,7 +144,7 @@ final class Classic {
             w.y = (float) Math.clamp((s.my - grabY) / s.k, 0, Math.max(0, s.h - 60));
         });
         boolean over = over(x + WIDE - 16, top, 16, TITLE);
-        p.center(w.closed ? "+" : "-", s.sx(x + WIDE - 8), s.sy(top + 7.5f), 10, true, over ? Look.accent() : Look.TEXT);
+        p.center(w.closed ? "+" : "-", s.sx(x + WIDE - 8), s.sy(top + 7), 8, true, over ? Look.accent() : Look.TEXT);
         s.spot("window:close:" + w.id, x + WIDE - 16, top, 16, TITLE, () -> w.closed = !w.closed);
         if (w.closed) {
             w.high = TITLE;
@@ -204,9 +204,10 @@ final class Classic {
 
     private void label(String text, String right, String about, float left, float wide, boolean lit, boolean over) {
         float end = right.isEmpty() ? 0 : p.width(right, 8, false) / s.k + 6;
-        p.text(p.cut(text, 8, false, (wide - 8 - end) * s.k), s.sx(left + 4), s.sy(y + 6.5f), 8, false, lit ? Pen.mix(Look.accent(), 0xFFFFFFFF, 0.45) : 0xFFDDDDDD);
-        if (!right.isEmpty()) p.text(right, s.sx(left + wide - 4) - p.width(right, 8, false), s.sy(y + 6.5f), 8, false, Look.MUTED);
-        if (!over) return;
+        String shown = p.cut(text, 8, false, (wide - 8 - end) * s.k);
+        p.text(shown, s.sx(left + 4), s.sy(y + 6), 8, false, lit ? Pen.mix(Look.accent(), 0xFFFFFFFF, 0.45) : 0xFFDDDDDD);
+        if (!right.isEmpty()) p.text(right, s.sx(left + wide - 4) - p.width(right, 8, false), s.sy(y + 6), 8, false, Look.MUTED);
+        if (!over || about.isEmpty() && shown.equals(text)) return;
         hint = text;
         hintAbout = about;
     }
@@ -223,8 +224,8 @@ final class Classic {
             s.spot("gear:" + a.id, x + WIDE - 21, top, 16, ROW - 1, more);
             if (!expanded) continue;
             String warning = ZorzaScreen.warning(a);
-            if (warning != null) for (String l : p.wrap(warning, 7, (WIDE - 18) * s.k, 5)) {
-                p.text(l, s.sx(x + 8), s.sy(y + 5), 7, false, 0xFFFDE68A);
+            if (warning != null) for (String l : p.wrap(warning, 8, (WIDE - 18) * s.k, 7)) {
+                p.text(l, s.sx(x + 8), s.sy(y + 5), 8, false, 0xFFFDE68A);
                 y += 10;
             }
             bind(a, a.mapping());
@@ -243,7 +244,7 @@ final class Classic {
         boolean wait = s.waits(a, mapping);
         String about = wait ? t("Press a key or a side mouse button. Esc removes the shortcut.", "Naciśnij klawisz albo boczny przycisk myszy. Esc usuwa skrót.")
             : taken != null ? t("Also used by: ", "Ten sam klawisz ma też: ") + taken : "";
-        row("bind:" + (a == null ? "menu" : a.id), a == null ? t("Menu key", "Klawisz menu") : t("Shortcut", "Skrót"), wait ? "..." : p.cut(Binds.label(key), 8, false, 70 * s.k), about, wait, true, () -> s.listen(a, mapping), null);
+        row("bind:" + (a == null ? "menu" : a.id), a == null ? t("Menu key", "Klawisz menu") : t("Shortcut", "Skrót"), wait ? "..." : p.cut(Binds.label(key), 8, false, 70 * s.k), about, wait, a != null, () -> s.listen(a, mapping), null);
     }
 
     private void option(Opt o, boolean deep) {
@@ -254,8 +255,8 @@ final class Classic {
             case COLOR -> {
                 float top = y;
                 row(id, o.name(), "   ", o.about(), false, deep, () -> s.pick(o.v, o.name(), o::set), null);
-                rect(x + WIDE - 19, top + 2, 10, 9, 0xFF000000);
-                rect(x + WIDE - 18, top + 3, 8, 7, o.v);
+                rect(x + WIDE - 19, top + 1, 10, 10, 0xFF000000);
+                rect(x + WIDE - 18, top + 2, 8, 8, o.v);
             }
             case SLIDER -> {
                 float left = x + (deep ? 6 : 2), wide = WIDE - (deep ? 11 : 7);

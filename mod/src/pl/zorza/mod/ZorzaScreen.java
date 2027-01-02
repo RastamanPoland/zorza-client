@@ -141,16 +141,19 @@ public final class ZorzaScreen extends Screen {
             ox = Math.round((p.width - w * k) / 2);
             oy = Math.round((p.height - h * k) / 2);
             p.u = k;
-            p.smooth = !Classic.on();
             if (Classic.on() && page == Page.ADDON) { // tu ustawienia rozwijają się w okienku
                 Classic.show(open);
                 go(Page.HUD);
             }
             if (windows()) {
                 ox = oy = 0;
+                // litery Minecrafta są równe tylko w pełnych wielokrotnościach: 8 / 10 * k ma być liczbą całkowitą
+                p.u = k = Math.max(1, Math.round(p.height / 450f)) * 1.25f;
+                p.smooth = false;
                 w = p.width / k;
                 h = p.height / k;
                 Classic.draw(this, p);
+                p.smooth = true;
             } else if (page == Page.PLACING) placing(p);
             else menu(p);
             if (picking != null) picker(p);
@@ -434,7 +437,7 @@ public final class ZorzaScreen extends Screen {
                 a.paint(p, sx(cx) - a.width(p) / 2, sy(cy) - a.height(p) / 2);
             }
             p.u = k;
-            p.smooth = !Classic.on();
+            p.smooth = true;
             if (pw <= 0) p.center(t("You will see the preview in a world", "Podgląd zobaczysz w świecie"), sx(cx), sy(cy), 10, false, Look.MUTED);
         } else if (a == Addon.CROSSHAIR) {
             box(p, cx - 90, cy - 36, 90, 72, 0, 0xFF87B5E8);
@@ -833,7 +836,7 @@ public final class ZorzaScreen extends Screen {
             }
         }
         p.u = k;
-        p.smooth = !Classic.on();
+        p.smooth = true;
         Grip held = resizing != null ? resizing : grip;
         if (held != null) p.g.requestCursor(CursorTypes.CROSSHAIR);
         else if (over != null) p.g.requestCursor(CursorTypes.RESIZE_ALL);
@@ -896,7 +899,7 @@ public final class ZorzaScreen extends Screen {
             a.pen(p);
             float x = a.left(p), y = a.top(p), aw = a.width(p), ah = a.height(p);
             p.u = k;
-            p.smooth = !Classic.on();
+            p.smooth = true;
             float cx = Math.clamp(x + aw / 2 - pw * k / 2, 4 * k, Math.max(4 * k, p.width - pw * k - 4 * k));
             float cy = y + ah + gap + ph * k < p.height ? y + ah + gap : y - gap - ph * k;
             card = new float[]{Math.round(cx), Math.round(Math.clamp(cy, 4 * k, Math.max(4 * k, p.height - ph * k - 4 * k))), pw * k, ph * k};
