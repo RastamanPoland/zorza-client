@@ -197,9 +197,23 @@ public final class Test implements ClientModInitializer {
             var s = mc.gui.screen();
             s.mouseClicked(at(40 / g, 40 / g, 1), false);
             s.mouseDragged(at(to, 60, 1), 0, 0);
-            shot("14-prowadnice");
+            double[] c0 = menu().corner();
+            // celujemy 5 jednostek obok środka ekranu: magnes ma dociągnąć dokładnie na środek
+            double wide = (c0[0] - Addon.FPS.x * to * 2) / (1 - Addon.FPS.x);
+            s.mouseDragged(at(to - wide / 2 + 40 / g - Math.round(0.008 * (to * 2 - wide)) + 5, 60, 1), 0, 0);
+            check("magnes dociaga na srodek " + Addon.FPS.x, Math.abs(Addon.FPS.x - 0.5) < 0.0005);
             s.mouseReleased(at(to, 60, 1));
-            check("przeciaganie i srodek " + Addon.FPS.x, Addon.FPS.x > 0.4);
+            click("place:at:1:0");
+            check("gora na srodku " + Addon.FPS.x + " " + Addon.FPS.y, Math.abs(Addon.FPS.x - 0.5) < 0.0005 && Addon.FPS.y < 0.03);
+            click("place:at:0:0");
+            check("zajete miejsce omija " + Addon.FPS.x + " " + Addon.FPS.y, Addon.FPS.x < 0.02 && Addon.FPS.y < 0.3);
+            click("place:at:2:2");
+            check("prawy dolny rog", Addon.FPS.x > 0.98 && Addon.FPS.y > 0.9);
+            click("place:center:x");
+            click("place:center:y");
+            check("srodkowanie", Addon.FPS.x == 0.5 && Addon.FPS.y == 0.5);
+            click("place:undo"); click("place:undo"); click("place:undo"); click("place:undo"); click("place:undo");
+            click("place:snap"); check("magnes wylaczony", !pl.zorza.mod.Zorza.snaps()); click("place:snap");
         });
         then(2, () -> { double x = Addon.FPS.x; key(InputConstants.KEY_RIGHT); check("strzalka", Addon.FPS.x > x); shot("15-ukladanie");
             double[] c = menu().where("place:card");

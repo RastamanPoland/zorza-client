@@ -51,7 +51,7 @@ public final class ZorzaScreen extends Screen {
     private record Grip(Addon a, int sx, int sy, float x, float y, float w, float h, int size, double offX, double offY) {}
     private record Place(Addon addon, double x, double y, int size) {}
 
-    private static final float SIDE = 132;
+    private static final float SIDE = 132, EDGE = 4;
     private Page page = Page.HUD, from = Page.HUD;
     private Addon open;
     private Ways.Way way;
@@ -663,13 +663,17 @@ public final class ZorzaScreen extends Screen {
     /** Przesuwa trzymany dodatek; blisko krawędzi, środka lub innego dodatku sam się wyrównuje. Shift to wyłącza. */
     private void move(Pen p) {
         moved.pen(p);
-        float mw = moved.width(p), mh = moved.height(p), near = 6 * p.gui;
+        float mw = moved.width(p), mh = moved.height(p), near = 9 * p.gui;
         double x = mx - grabX, y = my - grabY;
         guideX = guideY = -1;
         if (Look.SNAP.on() && !InputConstants.isKeyDown(InputConstants.KEY_LSHIFT)) {
-            float edge = 4 * p.gui;
+            float edge = EDGE * p.gui;
             List<float[]> xs = new ArrayList<>(List.of(new float[]{edge, edge}, new float[]{p.width - edge - mw, p.width - edge}, new float[]{(p.width - mw) / 2, p.width / 2f}));
             List<float[]> ys = new ArrayList<>(List.of(new float[]{edge, edge}, new float[]{p.height - edge - mh, p.height - edge}, new float[]{(p.height - mh) / 2, p.height / 2f}));
+            // krawędzie i środek ekranu mają pierwszeństwo przed innymi dodatkami
+            float[] bx = closest(xs, x, near), by = closest(ys, y, near);
+            xs.clear();
+            ys.clear();
             for (Addon a : Addon.ALL) {
                 if (a == moved || !a.visible || !a.on) continue;
                 float ax = a.left(p), ay = a.top(p), aw = a.width(p), ah = a.height(p), gap = 3 * p.gui;
@@ -677,7 +681,8 @@ public final class ZorzaScreen extends Screen {
                 xs.addAll(List.of(new float[]{ax, ax}, new float[]{ax + aw - mw, ax + aw}, new float[]{ax + (aw - mw) / 2, ax + aw / 2}, new float[]{ax + aw + gap, ax + aw + gap}, new float[]{ax - gap - mw, ax - gap}));
                 ys.addAll(List.of(new float[]{ay, ay}, new float[]{ay + ah - mh, ay + ah}, new float[]{ay + (ah - mh) / 2, ay + ah / 2}, new float[]{ay + ah + gap, ay + ah + gap}, new float[]{ay - gap - mh, ay - gap}));
             }
-            float[] bx = closest(xs, x, near), by = closest(ys, y, near);
+            if (bx == null) bx = closest(xs, x, near * 0.7f);
+            if (by == null) by = closest(ys, y, near * 0.7f);
             if (bx != null) {
                 x = bx[0];
                 guideX = bx[1];
@@ -757,8 +762,13 @@ public final class ZorzaScreen extends Screen {
 
         float line = Math.max(1, p.gui / 2);
         if (moved != null) {
-            if (guideX >= 0) p.rect(guideX - line / 2, 0, line, p.height, Look.accent());
-            if (guideY >= 0) p.rect(0, guideY - line / 2, p.width, line, Look.accent());
+            // środek ekranu widać przez cały czas przeciągania, a linia, do której dodatek się przykleił, jest mocna
+            if (Look.SNAP.on()) {
+                p.rect(p.width / 2f - line / 2, 0, line, p.height, 0x38FFFFFF);
+                p.rect(0, p.height / 2f - line / 2, p.width, line, 0x38FFFFFF);
+            }
+            if (guideX >= 0) p.rect(guideX - line, 0, 2 * line, p.height, Look.accent());
+            if (guideY >= 0) p.rect(0, guideY - line, p.width, 2 * line, Look.accent());
         }
         if (resizing != null) {
             String s = resizing.a.opt("size").show();
@@ -794,14 +804,16 @@ public final class ZorzaScreen extends Screen {
             remember();
             Addon.ALL.stream().filter(a -> a.visible).forEach(Addon::resetPlace);
         });
-        button(p, "place:snap", 182, 27, 76, 25, null, Look.SNAP.on() ? t("Snap: on", "Magnes: tak") : t("Snap: off", "Magnes: nie"), 0, () -> Look.SNAP.set(Look.SNAP.on() ? 0 : 1));
+        p.text(t("Snap", "Magnes"), sx(184), sy(39.5f), 9.5f, true, Look.SNAP.on() ? Look.TEXT : Look.MUTED);
+        toggle(p, 228, 32.5f, Look.SNAP.on());
+        spot("place:snap", 180, 27, 78, 25, () -> Look.SNAP.set(Look.SNAP.on() ? 0 : 1));
         button(p, "place:done", 263, 27, 71, 25, null, t("Done", "Gotowe"), Look.accent(), () -> go(Page.HUD));
     }
 
     /** Karta tuż obok wybranego dodatku: wielkość, ustawienia i ukrycie. */
     private void card(Pen p) {
         Addon a = chosen;
-        float pw = 214, ph = 64, gap = 9 * k;
+        float pw = 214, ph = 124, gap = 9 * k;
         if (dragging == null) { // podczas ruszania suwakiem karta stoi, choć dodatek rośnie
             a.pen(p);
             float x = a.left(p), y = a.top(p), aw = a.width(p), ah = a.height(p);
@@ -826,6 +838,24 @@ public final class ZorzaScreen extends Screen {
             a.on = false;
             chosen = null;
         });
+        // mały ekran z dziewięcioma miejscami
+        float gx = 12, gy = 64, gw = 78, gh = 48;
+        box(p, gx - 1, gy - 1, gw + 2, gh + 2, 6, 0x30FFFFFF);
+        box(p, gx, gy, gw, gh, 5, 0xFF0A0D18);
+        for (int i = 0; i < 9; i++) {
+            int column = i % 3, line = i / 3;
+            float cx = gx + 3 + column * 24.5f, cy = gy + 3 + line * 14.5f;
+            box(p, cx, cy, 23, 13, 3, over(cx, cy, 23, 13) ? Look.accent() : 0x2CFFFFFF);
+            spot("place:at:" + column + ":" + line, cx, cy, 23, 13, () -> put(a, column, line));
+        }
+        button(p, "place:center:x", 98, 64, 106, 22, null, t("Center across", "Środek w poziomie"), 0, () -> {
+            remember();
+            a.x = 0.5;
+        });
+        button(p, "place:center:y", 98, 90, 106, 22, null, t("Center down", "Środek w pionie"), 0, () -> {
+            remember();
+            a.y = 0.5;
+        });
         Opt o = a.opt("size");
         float l = 12, sw = pw - 68, mid = 46, part = (o.v - o.min) / (float) (o.max - o.min);
         box(p, l, mid - 2, sw, 4, 2, 0x30FFFFFF);
@@ -833,6 +863,27 @@ public final class ZorzaScreen extends Screen {
         box(p, l + (sw - 12) * part, mid - 6, 12, 12, 6, 0xFFFFFFFF);
         p.text(o.show(), sx(pw - 10) - p.width(o.show(), 11, true), sy(mid), 11, true, Look.TEXT);
         spot("place:size", l - 6, mid - 12, sw + 12, 24, null, null, (fx, fy) -> o.set(o.min + Math.round((float) (Math.clamp((fx * (sw + 12) - 12) / (sw - 12), 0, 1) * (o.max - o.min)) / o.step) * o.step));
+    }
+
+    /** Ustawia dodatek w jednym z dziewięciu miejsc ekranu; zajęte miejsce omija, przesuwając się w stronę środka. */
+    private void put(Addon a, int column, int line) {
+        remember();
+        measure(p -> {
+            float w = a.width(a.pen(p)), h = a.height(p), edge = EDGE * p.gui, gap = 3 * p.gui;
+            float x = column == 0 ? edge : column == 1 ? (p.width - w) / 2 : p.width - edge - w;
+            // na dole pośrodku gra ma pasek przedmiotów, serca i napisy
+            float start = line == 0 ? edge : line == 1 ? (p.height - h) / 2 : p.height - h - (column == 1 ? 62 * p.gui : edge), y = start;
+            for (int i = 0; i < 40; i++) {
+                float top = y;
+                Addon other = Addon.ALL.stream().filter(b -> b != a && b.visible && b.on && b.width(b.pen(p)) > 0 && b.height(p) > 0
+                    && b.left(p) < x + w && b.left(p) + b.width(p) > x && b.top(p) < top + h && b.top(p) + b.height(p) > top).findFirst().orElse(null);
+                if (other == null) break;
+                y = line == 2 ? other.top(p) - gap - h : other.top(p) + other.height(p) + gap;
+            }
+            a.pen(p);
+            a.moveTo(p, x, y < 0 || y + h > p.height ? start : y);
+            return null;
+        });
     }
 
     private void resize(Addon a, int by) {

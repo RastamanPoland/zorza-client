@@ -13,7 +13,7 @@ public final class Look {
     static final Opt SMOOTH = Opt.toggle("smooth", "Smooth font in the game", "Gładka czcionka w grze", "Off: add-ons use the Minecraft font", "Po wyłączeniu dodatki używają czcionki Minecrafta", true);
     public static final Opt TITLE = Opt.toggle("title", "Zorza main menu", "Menu główne Zorzy", "Off: the normal Minecraft main menu", "Po wyłączeniu wraca zwykłe menu główne Minecrafta", true);
     static final Opt NOTES = Opt.toggle("notes", "Messages about shortcuts", "Napis po użyciu skrótu", "Shows for a moment what a key turned on or off", "Przez chwilę pokazuje, co klawisz włączył lub wyłączył", true);
-    static final Opt SNAP = Opt.toggle("snap", "Snapping", "Przyciąganie", "While arranging, add-ons stick to edges, the center and each other", "Przy układaniu dodatki przyklejają się do krawędzi, środka i do siebie", true);
+    static final Opt SNAP = Opt.toggle("magnet", "Snapping", "Przyciąganie", "While arranging, add-ons stick to edges, the center and each other", "Przy układaniu dodatki przyklejają się do krawędzi, środka i do siebie", true);
     static final List<Opt> ALL = List.of(CLEAR, ACCENT, SMOOTH, TITLE, NOTES, SNAP);
 
     static int accent() { return ACCENT.v; }

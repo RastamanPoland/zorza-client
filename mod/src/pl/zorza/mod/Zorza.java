@@ -11,6 +11,8 @@ import net.minecraft.client.gui.components.debug.DebugScreenEntryStatus;
 import net.minecraft.resources.Identifier;
 
 public final class Zorza implements ClientModInitializer {
+    /** Dla testu moda. */
+    public static boolean snaps() { return Look.SNAP.on(); }
     public static KeyMapping menuKey, zoomKey, lookKey, wayKey;
     private static Boolean boxes;
 
