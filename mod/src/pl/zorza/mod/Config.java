@@ -21,6 +21,7 @@ final class Config {
     static void load() {
         JsonObject all = read("zorza.json");
         if (all.get("look") instanceof JsonObject o) for (Opt p : Look.ALL) p.load(o.get(p.id));
+        if (all.get("windows") instanceof JsonObject o) Classic.load(o);
         for (Addon a : Addon.ALL) {
             if (!(all.get(a.id) instanceof JsonObject o)) continue;
             if (o.get("on") instanceof JsonPrimitive v && v.isBoolean()) a.on = v.getAsBoolean();
@@ -41,6 +42,7 @@ final class Config {
         JsonObject all = new JsonObject(), look = new JsonObject();
         for (Opt p : Look.ALL) look.add(p.id, p.save());
         all.add("look", look);
+        all.add("windows", Classic.save());
         for (Addon a : Addon.ALL) {
             JsonObject o = new JsonObject();
             o.addProperty("on", a.on);

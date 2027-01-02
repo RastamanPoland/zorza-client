@@ -26,7 +26,7 @@ import static pl.zorza.mod.Zorza.t;
 /** Menu pod prawym Shiftem: dodatki, ich ustawienia, waypointy, wygląd i układanie na ekranie. */
 public final class ZorzaScreen extends Screen {
     private enum Page { HUD, GAME, WAYS, LOOK, ADDON, WAY, PLACING }
-    private interface Drag { void to(double x, double y); }
+    interface Drag { void to(double x, double y); }
     /** Miejsce, które reaguje na myszkę. „drag” dostaje położenie myszki w tym miejscu (0–1). */
     private record Spot(String id, float x, float y, float w, float h, Runnable click, Runnable right, Drag drag) {
         boolean has(double mx, double my) { return mx >= x && mx < x + w && my >= y && my < y + h; }
@@ -60,8 +60,9 @@ public final class ZorzaScreen extends Screen {
     private boolean typing;
     private final List<Spot> spots = new ArrayList<>();
     private Spot dragging;
-    private double mx, my;
-    private float k, ox, oy, w, h, clipTop, clipBottom;
+    double mx, my;
+    float k, ox, oy, w, h;
+    private float clipTop, clipBottom;
     private float scroll, scrollMax;
     /** Czekanie na klawisz: dla dodatku albo dla klawisza z ustawień gry. */
     private boolean listening;
@@ -120,8 +121,8 @@ public final class ZorzaScreen extends Screen {
     @Override
     public void extractBackground(GuiGraphicsExtractor g) {
         if (minecraft.level == null) Title.background(g); // otwarte z menu głównego
-        if (page != Page.PLACING) extractBlurredBackground(g);
-        g.fill(0, 0, width, height, page == Page.PLACING ? 0x40000000 : 0x66030409);
+        if (page != Page.PLACING && !windows()) extractBlurredBackground(g);
+        g.fill(0, 0, width, height, page == Page.PLACING || windows() ? 0x40000000 : 0x66030409);
     }
 
     @Override
@@ -140,7 +141,17 @@ public final class ZorzaScreen extends Screen {
             ox = Math.round((p.width - w * k) / 2);
             oy = Math.round((p.height - h * k) / 2);
             p.u = k;
-            if (page == Page.PLACING) placing(p);
+            p.smooth = !Classic.on();
+            if (Classic.on() && page == Page.ADDON) { // tu ustawienia rozwijają się w okienku
+                Classic.show(open);
+                go(Page.HUD);
+            }
+            if (windows()) {
+                ox = oy = 0;
+                w = p.width / k;
+                h = p.height / k;
+                Classic.draw(this, p);
+            } else if (page == Page.PLACING) placing(p);
             else menu(p);
             if (picking != null) picker(p);
         } finally {
@@ -158,20 +169,20 @@ public final class ZorzaScreen extends Screen {
 
     // ------------------------------------------------------------ klocki (współrzędne w jednostkach menu)
 
-    private float sx(float x) { return ox + x * k; }
-    private float sy(float y) { return oy + y * k; }
+    float sx(float x) { return ox + x * k; }
+    float sy(float y) { return oy + y * k; }
 
-    private boolean over(float x, float y, float w, float h) {
+    boolean over(float x, float y, float w, float h) {
         return dragging == null && mx >= sx(x) && mx < sx(x + w) && my >= Math.max(clipTop, sy(y)) && my < Math.min(clipBottom, sy(y + h));
     }
 
-    private void spot(String id, float x, float y, float w, float h, Runnable click, Runnable right, Drag drag) {
+    void spot(String id, float x, float y, float w, float h, Runnable click, Runnable right, Drag drag) {
         float top = Math.max(clipTop, sy(y)), bottom = Math.min(clipBottom, sy(y + h));
         if (bottom > top) spots.add(new Spot(id, sx(x), top, w * k, bottom - top, click, right, drag));
     }
-    private void spot(String id, float x, float y, float w, float h, Runnable click) { spot(id, x, y, w, h, click, null, null); }
+    void spot(String id, float x, float y, float w, float h, Runnable click) { spot(id, x, y, w, h, click, null, null); }
 
-    private void box(Pen p, float x, float y, float w, float h, float r, int color) { p.round(sx(x), sy(y), w * k, h * k, r * k, color); }
+    private void box(Pen p, float x, float y, float w, float h, float r, int color) { p.round(sx(x), sy(y), w * k, h * k, Classic.on() ? 0 : r * k, color); }
 
     private void button(Pen p, String id, float x, float y, float w, float h, String icon, String label, int color, Runnable click) {
         boolean over = over(x, y, w, h);
@@ -214,7 +225,8 @@ public final class ZorzaScreen extends Screen {
 
     private void menu(Pen p) {
         double full = 1 - Look.CLEAR.v / 100.0;
-        p.round(ox, oy, w * k, h * k, 16 * k, Pen.alpha(0xFF0B0F1D, full), Pen.alpha(0xFF14122A, full));
+        if (Classic.on()) p.rect(ox, oy, w * k, h * k, Pen.alpha(0xFF141414, full));
+        else p.round(ox, oy, w * k, h * k, 16 * k, Pen.alpha(0xFF0B0F1D, full), Pen.alpha(0xFF14122A, full));
         p.rect(sx(SIDE), sy(12), Math.max(1, k * 0.6f), (h - 24) * k, 0x18FFFFFF);
 
         p.round(sx(14), sy(14), 26 * k, 26 * k, 8 * k, Look.accent(), Pen.mix(Look.accent(), 0xFF8B5CF6, 0.75));
@@ -244,6 +256,42 @@ public final class ZorzaScreen extends Screen {
             search = "";
             go(to);
         });
+    }
+
+    /** Czy widać okienka w stylu dawnych klientów. Waypoint i układanie mają własne strony w obu wyglądach. */
+    private boolean windows() { return Classic.on() && page != Page.PLACING && page != Page.WAYS && page != Page.WAY; }
+    boolean busy() { return dragging != null; }
+    boolean world() { return minecraft.player != null; }
+    boolean waits(Addon a, KeyMapping mapping) { return listening && listenAddon == a && listenKey == mapping; }
+    void arrange() { go(Page.PLACING); }
+    void edit(Ways.Way a) {
+        way = a;
+        go(Page.WAY);
+    }
+    void addWay() {
+        Ways.Way made = Ways.add(t("Place ", "Miejsce ") + (Ways.LIST.size() + 1));
+        if (made != null) edit(made);
+    }
+    void listen(Addon a, KeyMapping mapping) {
+        listening = true;
+        listenAddon = a;
+        listenKey = mapping;
+    }
+    void pick(int color, String name, IntConsumer set) {
+        picking = set;
+        pickName = name;
+        pick(color);
+        field = null;
+    }
+    void clip(Pen p, float x, float y, float w, float h) {
+        clipTop = sy(y);
+        clipBottom = sy(y + h);
+        p.g.enableScissor(Math.round(sx(x)), Math.round(clipTop), Math.round(sx(x + w)), Math.round(clipBottom));
+    }
+    void unclip(Pen p) {
+        p.g.disableScissor();
+        clipTop = 0;
+        clipBottom = p.height;
     }
 
     private void go(Page to) {
@@ -354,9 +402,7 @@ public final class ZorzaScreen extends Screen {
             preview(p, left + room / 2, y + 46, room);
             y += 100;
         }
-        if (a == Addon.FREELOOK) y = warning(p, left, y, room, Freelook.banned() ? t("This server forbids freelook, so it is turned off here.", "Ten serwer zakazuje rozglądania się, więc tutaj jest wyłączone.")
-            : t("Some servers ban for freelook. On Hypixel it turns itself off.", "Część serwerów karze za tę funkcję. Na Hypixelu wyłącza się sama."));
-        if (a == Addon.HITBOX || a == Addon.BRIGHT) y = warning(p, left, y, room, t("Check the rules of your server before you use this.", "Zanim użyjesz tego na serwerze, sprawdź jego zasady."));
+        if (warning(a) != null) y = warning(p, left, y, room, warning(a));
         y = bind(p, left, y, room, a, a.mapping());
         for (Opt o : a.opts) if (a.uses(o)) y = option(p, left, y, room, o);
         button(p, "reset", left, y + 6, 150, 24, null, t("Restore defaults", "Przywróć domyślne"), 0, () -> {
@@ -364,6 +410,12 @@ public final class ZorzaScreen extends Screen {
             a.resetPlace();
         });
         end(p, 52, y + 36);
+    }
+
+    static String warning(Addon a) {
+        if (a == Addon.FREELOOK) return Freelook.banned() ? t("This server forbids freelook, so it is turned off here.", "Ten serwer zakazuje rozglądania się, więc tutaj jest wyłączone.")
+            : t("Some servers ban for freelook. On Hypixel it turns itself off.", "Część serwerów karze za tę funkcję. Na Hypixelu wyłącza się sama.");
+        return a == Addon.HITBOX || a == Addon.BRIGHT ? t("Check the rules of your server before you use this.", "Zanim użyjesz tego na serwerze, sprawdź jego zasady.") : null;
     }
 
     private float warning(Pen p, float x, float y, float room, String text) {
@@ -382,7 +434,7 @@ public final class ZorzaScreen extends Screen {
                 a.paint(p, sx(cx) - a.width(p) / 2, sy(cy) - a.height(p) / 2);
             }
             p.u = k;
-            p.smooth = true;
+            p.smooth = !Classic.on();
             if (pw <= 0) p.center(t("You will see the preview in a world", "Podgląd zobaczysz w świecie"), sx(cx), sy(cy), 10, false, Look.MUTED);
         } else if (a == Addon.CROSSHAIR) {
             box(p, cx - 90, cy - 36, 90, 72, 0, 0xFF87B5E8);
@@ -412,18 +464,14 @@ public final class ZorzaScreen extends Screen {
     private float bind(Pen p, float x, float y, float room, Addon a, KeyMapping mapping) {
         InputConstants.Key key = Binds.get(a, mapping);
         String taken = Binds.taken(a, mapping, key);
-        boolean wait = listening && listenAddon == a && listenKey == mapping;
+        boolean wait = waits(a, mapping);
         String about = wait ? t("Press a key or a side mouse button. Esc removes the shortcut.", "Naciśnij klawisz albo boczny przycisk myszy. Esc usuwa skrót.")
             : taken != null ? t("Also used by: ", "Ten sam klawisz ma też: ") + taken
             : mapping != null && a != null && a != Addon.WAYPOINTS ? t("The key that starts it", "Klawisz, który to uruchamia")
             : a == null ? t("Opens and closes this menu", "Otwiera i zamyka to menu") : mapping != null ? t("Opens the list of waypoints", "Otwiera listę waypointów") : t("Turns this on and off during the game", "Włącza i wyłącza w trakcie gry");
         row(p, x, y, room, a == null ? t("Menu key", "Klawisz menu") : t("Shortcut", "Skrót"), about, 130);
         if (taken != null && !wait) box(p, x, y, 3, ROW - 5, 1, 0xFFFACC15);
-        button(p, "bind:" + (a == null ? "menu" : a.id), x + room - 130, y + 7, 122, 23, null, wait ? t("Press a key…", "Naciśnij…") : p.cut(Binds.label(key), 10, true, 112 * k), wait ? Look.accent() : 0, () -> {
-            listening = true;
-            listenAddon = a;
-            listenKey = mapping;
-        });
+        button(p, "bind:" + (a == null ? "menu" : a.id), x + room - 130, y + 7, 122, 23, null, wait ? t("Press a key…", "Naciśnij…") : p.cut(Binds.label(key), 10, true, 112 * k), wait ? Look.accent() : 0, () -> listen(a, mapping));
         return y + ROW;
     }
 
@@ -460,12 +508,7 @@ public final class ZorzaScreen extends Screen {
         box(p, x + 4, y + 4, 14, 14, 4, 0x60FFFFFF);
         box(p, x + 5, y + 5, 12, 12, 3, color);
         p.text(Opt.hex(color), sx(x + 25), sy(y + 11), 10, true, Look.TEXT);
-        spot(id, x, y, 92, 22, () -> {
-            picking = set;
-            pickName = name;
-            pick(color);
-            field = null;
-        });
+        spot(id, x, y, 92, 22, () -> pick(color, name, set));
     }
 
     private void look(Pen p) {
@@ -475,12 +518,18 @@ public final class ZorzaScreen extends Screen {
         for (Opt o : Look.ALL) y = option(p, left, y, room, o);
         p.text(t("For all add-ons on screen at once", "Dla wszystkich dodatków na ekranie naraz"), sx(left + 2), sy(y + 12), 10, true, Look.MUTED);
         y += 24;
-        for (Opt o : Addon.FPS.opts) y = option(p, left, y, room, o.linked(v -> Addon.ALL.stream().filter(a -> a.visible).forEach(a -> a.opt(o.id).set(v))));
-        button(p, "reset", left, y + 6, 150, 24, null, t("Restore defaults", "Przywróć domyślne"), 0, () -> {
-            Look.ALL.forEach(Opt::reset);
-            Addon.ALL.stream().filter(a -> a.visible).forEach(Addon::resetLook);
-        });
+        for (Opt o : shared()) y = option(p, left, y, room, o);
+        button(p, "reset", left, y + 6, 150, 24, null, t("Restore defaults", "Przywróć domyślne"), 0, ZorzaScreen::resetAll);
         end(p, 52, y + 36);
+    }
+
+    /** Ustawienia, które zmieniają wszystkie dodatki na ekranie naraz. */
+    static List<Opt> shared() { return Addon.FPS.opts.stream().map(o -> o.linked(v -> Addon.ALL.stream().filter(a -> a.visible).forEach(a -> a.opt(o.id).set(v)))).toList(); }
+
+    static void resetAll() {
+        Look.ALL.forEach(Opt::reset);
+        Addon.ALL.stream().filter(a -> a.visible).forEach(Addon::resetLook);
+        Classic.reset();
     }
 
     // ------------------------------------------------------------ okienko koloru
@@ -565,12 +614,7 @@ public final class ZorzaScreen extends Screen {
             open = Addon.WAYPOINTS;
             go(Page.ADDON);
         });
-        if (world) button(p, "ways:add", w - 176, 16, 124, 24, "plus", t("Add here", "Dodaj tutaj"), Look.accent(), () -> {
-            Ways.Way made = Ways.add(t("Place ", "Miejsce ") + (Ways.LIST.size() + 1));
-            if (made == null) return;
-            way = made;
-            go(Page.WAY);
-        });
+        if (world) button(p, "ways:add", w - 176, 16, 124, 24, "plus", t("Add here", "Dodaj tutaj"), Look.accent(), this::addWay);
         float y = begin(p, 52);
         if (Ways.LIST.isEmpty()) {
             p.text(world ? t("No places yet. Stand somewhere and press “Add here”.", "Nie ma jeszcze żadnych miejsc. Stań gdzieś i kliknij „Dodaj tutaj”.") : "", sx(left + 4), sy(y + 14), 10, false, Look.MUTED);
@@ -585,10 +629,7 @@ public final class ZorzaScreen extends Screen {
             p.text(p.cut(a.name, 11, true, (room - 180) * k), sx(left + 42), sy(y + 15), 11, true, a.on ? Look.TEXT : Look.MUTED);
             String info = a.x + "  " + a.y + "  " + a.z + "   " + Ways.dimension(a.dimension) + (a.dimension.equals(here) ? "   " + Math.round(Ways.distance(a)) + " m" : "");
             p.text(p.cut(info, 9, false, (room - 180) * k), sx(left + 42), sy(y + 30), 9, false, Look.MUTED);
-            Runnable edit = () -> {
-                way = a;
-                go(Page.WAY);
-            };
+            Runnable edit = () -> edit(a);
             spot("way:" + a.name, left, y, room, 42, edit);
             toggle(p, left + room - 36, y + 14, a.on);
             spot("way:on:" + a.name, left + room - 42, y + 6, 38, 30, () -> {
@@ -610,7 +651,7 @@ public final class ZorzaScreen extends Screen {
         deleting = null;
         Ways.LIST.remove(a);
         Ways.save();
-        if (page == Page.WAY) go(Page.WAYS);
+        if (page == Page.WAY) back();
     }
 
     private void way(Pen p) {
@@ -792,7 +833,7 @@ public final class ZorzaScreen extends Screen {
             }
         }
         p.u = k;
-        p.smooth = true;
+        p.smooth = !Classic.on();
         Grip held = resizing != null ? resizing : grip;
         if (held != null) p.g.requestCursor(CursorTypes.CROSSHAIR);
         else if (over != null) p.g.requestCursor(CursorTypes.RESIZE_ALL);
@@ -855,7 +896,7 @@ public final class ZorzaScreen extends Screen {
             a.pen(p);
             float x = a.left(p), y = a.top(p), aw = a.width(p), ah = a.height(p);
             p.u = k;
-            p.smooth = true;
+            p.smooth = !Classic.on();
             float cx = Math.clamp(x + aw / 2 - pw * k / 2, 4 * k, Math.max(4 * k, p.width - pw * k - 4 * k));
             float cy = y + ah + gap + ph * k < p.height ? y + ah + gap : y - gap - ph * k;
             card = new float[]{Math.round(cx), Math.round(Math.clamp(cy, 4 * k, Math.max(4 * k, p.height - ph * k - 4 * k))), pw * k, ph * k};
@@ -962,6 +1003,7 @@ public final class ZorzaScreen extends Screen {
             else heard(InputConstants.Type.MOUSE.getOrCreate(e.button()));
             return true;
         }
+        boolean windows = windows();
         for (Spot s : spots.reversed()) {
             if (!s.has(mx, my) || !e.isLeftMouse() && !(e.isRightMouse() && s.right != null)) continue;
             if (!s.id.equals(field == null ? "" : field.id)) field = null;
@@ -971,6 +1013,7 @@ public final class ZorzaScreen extends Screen {
                 dragging = s;
                 s.drag.to((mx - s.x) / s.w, (my - s.y) / s.h);
             } else s.click.run();
+            if (windows && !Classic.on()) go(Page.LOOK); // wybrany drugi styl: zostajemy przy tym samym ustawieniu
             Config.save();
             return true;
         }
@@ -1031,6 +1074,10 @@ public final class ZorzaScreen extends Screen {
     public boolean mouseScrolled(double x, double y, double sideways, double v) {
         aim(x, y);
         if (picking != null || v == 0) return true;
+        if (windows()) {
+            Classic.scroll(this, v);
+            return true;
+        }
         if (page != Page.PLACING) {
             scroll = Math.clamp(scroll - (float) v * 38, 0, scrollMax);
             return true;

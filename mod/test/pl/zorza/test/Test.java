@@ -154,6 +154,25 @@ public final class Test implements ClientModInitializer {
         then(2, () -> { shot("03-menu"); });
         then(2, () -> { boolean was = Addon.FPS.on; click("card:fps"); check("karta przelacza", Addon.FPS.on != was); click("card:fps"); click("search"); check("pole czeka na litery", writing()); write("ping"); });
         then(2, () -> { check("szukanie", menu().where("card:tabping") != null && menu().where("card:fps") == null); shot("04-szukaj"); key(InputConstants.KEY_ESCAPE); click("tab:HUD"); });
+        then(1, () -> { click("tab:LOOK"); click("next:menu"); });
+        then(2, () -> { check("okienka", menu().where("window:hud") != null && menu().where("tab:HUD") == null); shot("35-okienka"); });
+        then(2, () -> {
+            boolean was = Addon.FPS.on; click("card:fps"); check("okienka: przelaczenie", Addon.FPS.on != was); click("card:fps");
+            click("gear:zoom"); click("gear:fps"); check("okienka: ustawienia", menu().where("bind:fps") != null && menu().where("bind:zoom") != null);
+            double[] a = menu().where("window:ways");
+            var s = mc.gui.screen();
+            s.mouseClicked(at(a[0], a[1], 1), false); s.mouseDragged(at(a[0] + 30, a[1] + 60, 1), 0, 0); s.mouseReleased(at(a[0] + 30, a[1] + 60, 1)); frame();
+            double[] b = menu().where("window:ways");
+            check("okienka: przesuwanie " + (b[0] - a[0]) + " " + (b[1] - a[1]), Math.abs(b[0] - a[0] - 30) < 1 && Math.abs(b[1] - a[1] - 60) < 1);
+            click("window:close:ways"); check("okienka: zwijanie", menu().where("ways:add") == null);
+        });
+        then(2, () -> { shot("36-okienka-ustawienia"); click("window:close:ways"); mc.gui.screen().onClose(); mc.gui.setScreen(new ZorzaScreen()); });
+        then(2, () -> { check("okienka pamietaja", menu().where("bind:fps") != null); click("gear:fps"); click("gear:zoom"); click("place"); });
+        then(2, () -> { shot("37-okienka-ukladanie"); click("place:done"); click("ways:add"); });
+        then(2, () -> { shot("38-okienka-waypoint"); click("way:delete"); click("way:delete"); });
+        then(2, () -> { check("okienka: powrot", menu().where("window:hud") != null); click("opt:accent"); });
+        then(2, () -> { shot("39-okienka-kolor"); click("done"); click("opt:menu"); });
+        then(2, () -> { check("powrot do stylu Zorzy", menu().where("next:menu") != null); click("tab:HUD"); });
         then(2, () -> reach("gear:server"));
         then(2, () -> shot("05-serwer"));
         then(2, () -> reach("opt:color"));
@@ -289,7 +308,8 @@ public final class Test implements ClientModInitializer {
         then(6, () -> mc.gui.setScreen(new ZorzaScreen()));
         then(1, () -> { if (menu().where("place:done") != null) click("place:done"); click("tab:HUD"); });
         then(2, () -> { shot("18-male-okno"); reach("gear:keys"); });
-        then(2, () -> shot("19-male-ustawienia"));
+        then(2, () -> { shot("19-male-ustawienia"); click("tab:LOOK"); click("next:menu"); });
+        then(2, () -> { shot("40-okienka-male"); click("opt:menu"); });
         then(2, () -> {
             try {
                 String c = java.nio.file.Files.readString(mc.gameDirectory.toPath().resolve("config/zorza.json")), w = java.nio.file.Files.readString(mc.gameDirectory.toPath().resolve("config/zorza-waypoints.json"));
