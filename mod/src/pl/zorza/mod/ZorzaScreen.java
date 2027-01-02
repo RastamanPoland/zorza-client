@@ -79,12 +79,39 @@ public final class ZorzaScreen extends Screen {
     private double grabX, grabY;
     private float guideX = -1, guideY = -1;
     private final ArrayDeque<List<Place>> undo = new ArrayDeque<>();
+    /** Gdzie była lista, z której otwarto ustawienia dodatku albo waypoint. */
+    private float listScroll;
+    /** Otwarte klawiszem waypointów, a nie klawiszem menu. */
+    private boolean quick;
 
-    public ZorzaScreen() { super(Component.literal("Zorza")); }
+    /** Miejsce, w którym gracz zamknął menu; następne otwarcie zaczyna dokładnie tam. */
+    private record Last(Page page, Page from, Addon open, Ways.Way way, String search, float scroll, float listScroll, Addon chosen, List<List<Place>> undo) {}
+    private static Last last;
+
+    public ZorzaScreen() {
+        super(Component.literal("Zorza"));
+        if (last == null) return;
+        page = last.page;
+        from = last.from;
+        open = last.open;
+        way = last.way;
+        search = last.search;
+        scroll = last.scroll;
+        listScroll = last.listScroll;
+        chosen = last.chosen != null && last.chosen.on ? last.chosen : null;
+        undo.addAll(last.undo);
+        if (page == Page.WAY && !Ways.LIST.contains(way)) { // usunięty albo z innego świata
+            page = Page.WAYS;
+            way = null;
+            scroll = 0;
+        }
+    }
 
     public static ZorzaScreen waypoints() {
         ZorzaScreen s = new ZorzaScreen();
-        s.page = Page.WAYS;
+        s.search = "";
+        s.go(Page.WAYS);
+        s.quick = true;
         return s;
     }
 
@@ -220,7 +247,10 @@ public final class ZorzaScreen extends Screen {
     }
 
     private void go(Page to) {
-        if (to == Page.ADDON || to == Page.WAY) from = page;
+        if (to == Page.ADDON || to == Page.WAY) {
+            from = page;
+            listScroll = scroll;
+        }
         page = to;
         scroll = 0;
         field = null;
@@ -233,10 +263,17 @@ public final class ZorzaScreen extends Screen {
         if (to == Page.PLACING) undo.clear();
     }
 
+    /** Wraca na listę w to samo miejsce, z którego gracz wszedł w ustawienia. */
+    private void back() {
+        float at = listScroll;
+        go(from);
+        scroll = at;
+    }
+
     private void header(Pen p, String title, String about, boolean back) {
         float x = SIDE + 16;
         if (back) {
-            button(p, "back", x, 15, 26, 24, "back", "", 0, () -> go(from));
+            button(p, "back", x, 15, 26, 24, "back", "", 0, this::back);
             x += 34;
         }
         p.text(title, sx(x), sy(21), 14, true, Look.TEXT);
@@ -1022,7 +1059,7 @@ public final class ZorzaScreen extends Screen {
         }
         if (e.isEscape()) {
             if (picking != null) closePicker();
-            else if (page == Page.ADDON || page == Page.WAY) go(from);
+            else if (page == Page.ADDON || page == Page.WAY) back();
             else if (page == Page.PLACING) go(Page.HUD);
             else onClose();
             return true;
@@ -1080,6 +1117,7 @@ public final class ZorzaScreen extends Screen {
     @Override
     public void removed() {
         typing(false);
+        if (!quick || page != Page.WAYS && page != Page.WAY) last = new Last(page, from, open, way, search, scroll, listScroll, chosen, List.copyOf(undo));
         Config.save();
         Ways.save();
     }

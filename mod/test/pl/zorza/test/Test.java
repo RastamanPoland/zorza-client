@@ -138,7 +138,20 @@ public final class Test implements ClientModInitializer {
             ServerLogo.source = () -> d; });
         then(3, () -> shot("02-gra"));
         then(3, () -> tap(Zorza.menuKey));
-        then(2, () -> { check("menu pod prawym Shiftem", menu() != null); shot("03-menu"); });
+        then(2, () -> { check("menu pod prawym Shiftem", menu() != null); check("menu wraca do ustawien dodatku", menu().where("back") != null); click("tab:GAME"); reach("gear:ownname"); });
+        then(1, () -> { mc.gui.screen().onClose(); mc.gui.setScreen(new ZorzaScreen()); });
+        then(2, () -> { check("menu pamieta dodatek", menu().where("back") != null); click("back"); });
+        then(2, () -> {
+            double[] a = menu().where("gear:ownname");
+            check("powrot na to samo miejsce listy", a != null);
+            mc.gui.screen().onClose();
+            mc.gui.setScreen(new ZorzaScreen());
+            frame();
+            double[] b = menu().where("gear:ownname");
+            check("menu pamieta przewiniecie", a != null && b != null && Math.abs(a[1] - b[1]) < 1 && menu().where("gear:zoom") == null);
+            click("tab:HUD");
+        });
+        then(2, () -> { shot("03-menu"); });
         then(2, () -> { boolean was = Addon.FPS.on; click("card:fps"); check("karta przelacza", Addon.FPS.on != was); click("card:fps"); click("search"); check("pole czeka na litery", writing()); write("ping"); });
         then(2, () -> { check("szukanie", menu().where("card:tabping") != null && menu().where("card:fps") == null); shot("04-szukaj"); key(InputConstants.KEY_ESCAPE); click("tab:HUD"); });
         then(2, () -> reach("gear:server"));
@@ -274,6 +287,7 @@ public final class Test implements ClientModInitializer {
         then(10, () -> { check("waypoint po smierci", Ways.LIST.stream().anyMatch(w -> w.name.equals("Ostatnia śmierć"))); mc.player.respawn(); });
         then(5, () -> mc.getWindow().setWindowed(854, 480));
         then(6, () -> mc.gui.setScreen(new ZorzaScreen()));
+        then(1, () -> { if (menu().where("place:done") != null) click("place:done"); click("tab:HUD"); });
         then(2, () -> { shot("18-male-okno"); reach("gear:keys"); });
         then(2, () -> shot("19-male-ustawienia"));
         then(2, () -> {
@@ -299,6 +313,7 @@ public final class Test implements ClientModInitializer {
             then(4, () -> { for (Addon a : Addon.ALL) a.on = true; levels.add(new WeakReference<>(mc.level)); levels.add(new WeakReference<>(mc.player)); ServerData d = new ServerData("a", "test.pl", ServerData.Type.OTHER); d.setIconBytes(logo()); ServerLogo.source = () -> d; });
             for (int n = 0; n < 5; n++) {
                 then(1, () -> { ZorzaScreen s = new ZorzaScreen(); screens.add(new WeakReference<>(s)); mc.gui.setScreen(s); });
+                then(1, () -> click("tab:HUD"));
                 then(1, () -> reach("gear:armor"));
                 then(1, () -> click("tab:WAYS"));
                 then(1, () -> mc.gui.screen().onClose());
